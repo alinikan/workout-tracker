@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { CalendarDays, Check, Dumbbell, Save } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ArrowUpRight, CalendarDays, Check, Dumbbell, Save } from "lucide-react";
 import { addDays } from "../momentum/plan";
 import {
   applyCoachChoice,
@@ -67,13 +67,21 @@ export default function CoachPlan({
 }) {
   const id = useId();
   const [editing, setEditing] = useState(false);
+  const editor = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!editing) return;
+    editor.current?.querySelector("select")?.focus({ preventScroll: true });
+    editor.current?.scrollIntoView({ block: "start" });
+  }, [editing]);
   const first = today > start ? today : start;
   const current = choiceForDate(state, first);
   const homeRhythm = homeRhythmChoice(state, first)?.rhythm;
   const pending = pendingAlternatingSwitch(state, first);
   const activeRhythm =
-    homeRhythm?.kind === "every-other-day" ? homeRhythm : null;
-  const [alternating, setAlternating] = useState(false);
+    homeRhythm && "anchor" in homeRhythm ? homeRhythm : null;
+  const [setup, setSetup] = useState("home");
+  const three = setup === "three-weekly";
+  const alternating = setup === "alternating";
   const [rhythmAnchor, setRhythmAnchor] = useState(first);
   const [draft, setDraft] = useState<
     Omit<ClassChoice, "id" | "updatedAt" | "effectiveOn">
@@ -87,11 +95,14 @@ export default function CoachPlan({
   });
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  const begin = () => {
-    setAlternating(Boolean(activeRhythm || pending));
-    setRhythmAnchor(pending?.effectiveOn ?? activeRhythm?.anchor ?? first);
+  const begin = (recommend = false) => {
+    const selected = pending?.rhythm ?? activeRhythm;
+    setSetup(recommend ? "three-weekly"
+      : !pending && current && current.mode !== "home" ? current.mode
+      : selected?.kind === "three-weekly" ? "three-weekly" : selected ? "alternating" : "home");
+    setRhythmAnchor(recommend ? first : pending?.effectiveOn ?? (activeRhythm?.kind === "every-other-day" ? activeRhythm.anchor : first));
     setDraft(
-      current && !pending
+      current && !pending && !recommend
         ? {
             mode: current.mode,
             date: current.date,
@@ -129,8 +140,12 @@ export default function CoachPlan({
   const rhythm: ClassChoice["rhythm"] =
     draft.mode !== "home"
       ? undefined
+      : three
+        ? activeRhythm?.kind === "three-weekly" && rhythmAnchor === first
+          ? undefined
+          : { kind: "three-weekly", anchor: rhythmAnchor }
       : alternating
-        ? activeRhythm?.anchor === rhythmAnchor
+        ? activeRhythm?.kind === "every-other-day" && activeRhythm.anchor === rhythmAnchor
           ? undefined
           : { kind: "every-other-day", anchor: rhythmAnchor }
         : activeRhythm
@@ -147,7 +162,7 @@ export default function CoachPlan({
       ? cancelPendingAlternatingSwitch(state, first)
       : state;
   const previewFrom =
-    draft.mode === "home" && alternating && rhythmAnchor > first
+    draft.mode === "home" && (alternating || three) && rhythmAnchor > first
       ? rhythmAnchor
       : first;
   const preview = (() => {
@@ -179,6 +194,15 @@ export default function CoachPlan({
     : [];
   return (
     <section className="coach-plan" aria-labelledby={`${id}-heading`}>
+      {!editing && !pending && activeRhythm?.kind !== "three-weekly" && (
+        <button className="strength-invite" type="button" disabled={disabled}
+          onClick={() => begin(true)}>
+          <Dumbbell size={24} aria-hidden="true" />
+          <span><strong>Start a 3-day plan</strong>
+            <small>12 weeks of full-body training at home</small></span>
+          <ArrowUpRight size={20} aria-hidden="true" />
+        </button>
+      )}
       <header className="coach-plan-heading">
         <div>
           <p className="eyebrow">One connected plan</p>
@@ -191,6 +215,8 @@ export default function CoachPlan({
           ? `${current.weekdays.map((n) => weekdays[n]).join(" & ")} · from ${label(current.date)}${current.time ? ` at ${current.time}` : ""}`
           : current?.mode === "trial"
             ? `One trial · ${label(current.date)}${current.time ? ` at ${current.time}` : ""}`
+            : activeRhythm?.kind === "three-weekly"
+              ? `Three days a week · started ${label(activeRhythm.anchor)}`
             : activeRhythm
               ? `Home gym every other day · rhythm from ${label(activeRhythm.anchor)}`
               : state.homeFrom
@@ -200,12 +226,12 @@ export default function CoachPlan({
       {pending && !editing && (
         <div className="coach-schedule-preview">
           <h3>Switch scheduled for {label(pending.effectiveOn)}</h3>
-          <p>Your current plan stays in place until then.</p>
+          <p>{pending.rhythm?.kind === "three-weekly" ? "Three home sessions a week." : "Home gym every other day."} Your current plan stays in place until then.</p>
           <div className="coach-plan-actions">
             <button
               className="secondary"
               type="button"
-              onClick={begin}
+              onClick={() => begin()}
               disabled={disabled}
             >
               Reschedule
@@ -246,13 +272,14 @@ export default function CoachPlan({
         <button
           className="secondary"
           type="button"
-          onClick={begin}
+          onClick={() => begin()}
           disabled={disabled}
         >
           <CalendarDays size={17} aria-hidden="true" /> Change training schedule
         </button>
       ) : (
         <form
+          ref={editor}
           className="coach-plan-editor"
           onSubmit={(event) => {
             event.preventDefault();
@@ -263,30 +290,45 @@ export default function CoachPlan({
             Training setup
             <select
               aria-label="Training setup"
-              value={
-                draft.mode === "home" && alternating
-                  ? "alternating"
-                  : draft.mode
-              }
+              value={setup}
               onChange={(event) => {
                 const setup = event.target.value;
-                setAlternating(setup === "alternating");
+                setSetup(setup);
+                if (setup === "three-weekly" || setup === "alternating") {
+                  setRhythmAnchor(setup === "alternating" && activeRhythm?.kind === "every-other-day" ? activeRhythm.anchor : first);
+                }
                 setDraft({
                   ...draft,
                   mode:
-                    setup === "alternating"
+                    setup === "alternating" || setup === "three-weekly"
                       ? "home"
                       : (setup as ClassChoice["mode"]),
                 });
                 setError("");
               }}
             >
-              <option value="home">Home gym only</option>
+              <option value="three-weekly">Home gym · 3 days a week</option>
+              <option value="home">Home gym · 2 days a week</option>
               <option value="alternating">Home gym every other day</option>
               <option value="trial">One Muay Thai trial</option>
               <option value="regular">Weekly Muay Thai classes</option>
             </select>
           </label>
+          {three && (
+            <>
+              <label>
+                {activeRhythm?.kind === "three-weekly" ? "Keep today or pick a new start" : "First training day"}
+                <input type="date" min={first} max={addDays(first, 365)} required
+                  value={rhythmAnchor} onChange={event => setRhythmAnchor(event.target.value)} />
+              </label>
+              <div className="strength-setup">
+                <strong>Full body A / B / C</strong>
+                <p>Train on days 1, 3 and 5 each week. Start on Monday for Mon, Wed and Fri. Allow 40-60 minutes, including warm-ups.</p>
+                <p>Two working sets per move to start. Choose challenging weights you can control. Keep wall sits shallow and pain-free.</p>
+                {activeRhythm?.kind === "three-weekly" && <p>A new start date begins a new block. Previous logs stay saved.</p>}
+              </div>
+            </>
+          )}
           {draft.mode === "home" && alternating && (
             <label>
               Switch to every other day on
@@ -470,7 +512,10 @@ export default function CoachPlan({
           Your existing nutrition profile, weigh-ins and food check-ins still
           govern calorie adjustments.
         </p>
-        {activeRhythm && (
+        {activeRhythm?.kind === "three-weekly" && (
+          <p>Log actual reps, hold time, pounds where relevant, and how sets felt. After 6, 12 and 24 qualifying sessions, the plan adds upper-body sets, then lower-body sets, then reverse flys. A break longer than three weeks brings volume back down. Your records stay saved.</p>
+        )}
+        {activeRhythm?.kind === "every-other-day" && (
           <p>
             Gym visits alternate with recovery days. After 6, 12 and 20
             qualifying home sessions, new work unlocks. Log actual reps or hold

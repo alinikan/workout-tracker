@@ -22,6 +22,7 @@ import { SectionTabs } from "../../components/SessionUI";
 import { isCalendarDate } from "../../lib/programLifecycle";
 import {
   prepBatch,
+  ingredientsForRecipe,
   prepBlockFor,
   preparedBatchFor,
   prepServing,
@@ -212,6 +213,8 @@ function Instructions({
   ingredients?: Ingredient[];
   batch?: boolean;
 }) {
+  const [step, setStep] = useState<number | null>(null);
+  const last = recipe.steps.length - 1;
   return (
     <details className="mp-instructions">
       <summary>
@@ -222,15 +225,32 @@ function Instructions({
       <div className="mp-instructions-body">
         {ingredients && (
           <div className="mp-stack">
-            <h4>For this portion</h4>
+            <h4>{batch ? "For all portions of this recipe" : "For this portion"}</h4>
             <IngredientList ingredients={ingredients} />
           </div>
         )}
-        <ol className="mp-steps">
+        {last > 0 && <button type="button" className="mp-text-button"
+          aria-pressed={step !== null} onClick={() => setStep(step === null ? 0 : null)}>
+          <ChefHat size={16} aria-hidden="true" /> {step === null ? "Cook step by step" : "Show all steps"}
+        </button>}
+        {step === null ? <ol className="mp-steps">
           {recipe.steps.map((step, index) => (
             <li key={index}>{step}</li>
           ))}
-        </ol>
+        </ol> : <div className="cook-step">
+          <div aria-live="polite" aria-atomic="true">
+            <strong>Step {step + 1} of {last + 1}</strong>
+            <progress aria-label="Recipe steps" value={step + 1} max={last + 1} />
+            <p>{recipe.steps[step]}</p>
+          </div>
+          <div className="cook-nav">
+            <button type="button" className="mp-text-button" disabled={step === 0}
+              onClick={() => setStep(step - 1)}><ChevronLeft size={16} /> Back</button>
+            <button type="button" className="mp-button" onClick={() => setStep(step === last ? null : step + 1)}>
+              {step === last ? "Finish steps" : "Next step"} <ChevronRight size={16} />
+            </button>
+          </div>
+        </div>}
         <p className="mp-muted">{recipe.storage}</p>
       </div>
     </details>
@@ -447,8 +467,6 @@ export function MealPrepPlanner({
       approximate: Boolean(override && mealLog.eaten[slot] && !snapshot),
     };
   });
-  const eaten = slots.filter(({ id: slot }) => mealLog.eaten[slot]).length;
-  const hasLegacy = meals.some((meal) => meal.legacy);
   const dailyCalories = meals.reduce(
     (total, meal) => total + meal.portion.calories,
     0,
@@ -460,6 +478,8 @@ export function MealPrepPlanner({
     (total, meal) => total + meal.portion.protein,
     0,
   );
+  const outsideTarget = personalTarget && !meals.some(meal => meal.legacy || meal.approximate) &&
+    (Math.abs(dailyCalories - personalTarget.calories) > 100 || dailyProtein < personalTarget.protein * 0.9);
 
   // Always purchase complete, deduplicated batches, including any overlapping
   // boundary days. Do not multiply one live day's portion by the batch length.
@@ -660,37 +680,12 @@ export function MealPrepPlanner({
         hidden={activeDestination !== "eat"}
         className="mp-panel"
       >
-        <div className="mp-day-summary">
-          <span className="mp-count">
-            <Utensils aria-hidden="true" />
-            {eaten} of 4 eaten
-          </span>
-          <span className="mp-nutrition">
-            {hasLegacy
-              ? "Saved meals"
-              : `${amount(Math.round(dailyCalories))} kcal planned`}
-          </span>
-        </div>
-        {personalTarget && (
+        {personalTarget && (prepared || outsideTarget) && (
           <div
             className="mp-personal-target"
-            aria-label="Personal nutrition target"
           >
-            <strong>
-              Estimated target: {personalTarget.calories.toLocaleString()} kcal
-              · {personalTarget.protein} g protein
-            </strong>
-            <span>
-              These portions: ~{Math.round(dailyCalories).toLocaleString()} kcal
-              · {Math.round(dailyProtein)} g protein
-            </span>
-            <small>
-              {prepared
-                ? "Prepared quantities stay as cooked; new targets apply to uncooked batches."
-                : "Portions use your saved Coach profile. Review targets and daily check-ins in Coach."}
-            </small>
-            {(Math.abs(dailyCalories - personalTarget.calories) > 100 ||
-              dailyProtein < personalTarget.protein * 0.9) && (
+            {prepared && <small>Prepared quantities stay as cooked; new targets apply to uncooked batches.</small>}
+            {outsideTarget && (
               <small>
                 The current menu is outside the target range. Recorded food and
                 practical portion limits can cause this; review the next
@@ -720,7 +715,7 @@ export function MealPrepPlanner({
         {sessionGuidance && (
           <section
             className="mp-notice mp-session-guidance"
-            aria-label="Trial meal guidance"
+            aria-label={sessionGuidance.title === "Evening lift" ? "Lifting meal guidance" : "Trial meal guidance"}
           >
             <div>
               <strong>{sessionGuidance.title}</strong>
@@ -1087,8 +1082,9 @@ export function MealPrepPlanner({
                 </div>
               </div>
               <Instructions
-                key={recipeForPrepSlot(cookBlock, slot).id}
+                key={cookBatch.signature + recipe.id}
                 recipe={recipe}
+                ingredients={ingredientsForRecipe(cookBatch, recipe.id)}
                 batch
               />
             </section>

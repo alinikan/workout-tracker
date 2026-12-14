@@ -89,6 +89,12 @@ That means the interface favors:
 
 ## Connected Coach Plan
 
+> [!TIP]
+> **Three full-body sessions a week:** Open **Coach → Start a 3-day plan**, choose the first lift
+> and review the week before saving. Use **Strength check** to compare reps at the same load.
+> **No reset required.** See the [12- to 16-week guide](docs/three-day.md) for the workouts,
+> progression, meal prep, evidence and realistic expectations.
+
 > [!NOTE]
 > **Rebuilt app interface:** One phone dock / desktop rail, a set-by-set Today workflow,
 > direct exercise swaps, an account shortcut and updated home quad equipment.
@@ -111,10 +117,11 @@ is the single place to choose home training, one confirmed trial or regular clas
 | --- | --- |
 | Shared record | Today and Gym update the same dated workout. Completing required sets updates Coach and Progress automatically. Classes count as attendance, not lifting credit. |
 | Home first | Two manageable home lifts per seven-day program cycle, starting on any weekday. Bodyweight quads, machine press, supported dumbbell row, arms and floor work remain equipment-aware. |
+| Three days a week | Optional A/B/C full-body block on days 1, 3 and 5. Two working sets from the first session, then earned changes after 6, 12 and 24 qualifying sessions. |
 | One flexible trial | Choose a date, optional time and class-slot duration. The class replaces home training; adjacent days stay light. |
 | Regular classes | Choose a start date, one or two non-consecutive weekdays, time and introduction/beginner level. Preview seven days before saving. No hardcoded dates, live timetable claims or automatic bookings. |
-| Realistic workload | At most two well-spaced home lifts fit around class days. Busy class weeks can contain fewer lifts. Displaced lifts are not crammed elsewhere or owed as catch-up work. |
-| Earned progress | Two fully completed home lifts earn one training level. After eight completed home lifts, the main press and row can receive a third set; warm-ups, arms and floor work do not all grow at once. Readiness can reduce work. Weight increases still use actual performance. |
+| Realistic workload | The two-day setup fits at most two well-spaced lifts. The three-day and alternating schedules keep their own spacing. Classes and their recovery days can replace lifts. There is no catch-up debt. |
+| Earned progress | The two-day setup adds work after eight completed home lifts. The three-day and alternating setups have separate, performance-based stages. Logging attendance alone cannot increase the recommended load. |
 | Automatic rest | Rest requires no completion button. Past rest days close automatically and old skipped-rest flags are repaired. Rest never earns a lifting credit. Easy walks are actual activities, not automatic attendance. |
 | Connected meals | Planned classes/lifts use the training-day budget; rest uses the recovery-day budget. Skips and actual work are considered. Uncooked batch amounts and groceries update; cooked containers and eaten-meal snapshots stay fixed. |
 | One start | Start Fresh resets the shared schedule to home-only, clears class choices and uses the chosen start date. It requires the existing destructive confirmation. Installing this update does not reset anything. |
@@ -141,7 +148,7 @@ research, not a live price/timetable feed. Confirm classes with the gym.
    Set its date and optional time, review the preview and press **Save schedule**.
 4. The class replaces home training on that date. Nearby days stay light. Meal prep and shopping
    adapt only where food has not already been cooked or eaten.
-5. To cancel future classes, save **Home gym only**. To continue after the trial, explicitly save
+5. To remove future classes from this planner, save a home schedule. To continue after the trial, explicitly save
    **Weekly Muay Thai classes** with the days you actually intend to attend. Record attendance in
    Today after going. Nothing is booked or purchased by this app.
 
@@ -319,7 +326,7 @@ Variety comes between batches, not from buying ingredients for fourteen differen
 | Step | What To Do |
 | --- | --- |
 | **To buy** | Choose **2 weeks** (default) or **3 weeks** for your shopping trip. Quantities include every complete batch intersecting that period, with already-prepared batches omitted. Raw meat, dry rice and ready-to-use yogurt are labeled separately. Check what you have/bought; keep cooking in 2-3 day batches. |
-| **Cook batch** | Choose two or three days before starting, optionally swap the main dish, and expand the cooking steps. Use **Full batch ingredients**, then **Portion by day** to fill dated containers. |
+| **Cook batch** | Choose two or three days, optionally swap the main dish, then open **Prepare** to see ingredients for that recipe across the batch. **Cook step by step** shows one instruction at a time. Use **Portion by day** to fill dated containers. |
 | **Batch prepared** | Record that you prepared it. Quantities freeze so tomorrow's weigh-in cannot change the food already in your fridge. This does not mark any meal eaten or certify freshness. |
 | **Eat today** | Follow breakfast, lunch, snack and dinner. Reheat a container for lunch/dinner; mark each actual meal eaten. Training-day starch/snack differences are already included in the quantities. |
 

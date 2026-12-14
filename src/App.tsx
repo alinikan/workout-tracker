@@ -40,7 +40,9 @@ import { savePresentation, undoUnchangedFields } from "./lib/presentationState";
 import { initialProgram, isCalendarDate, normalizeProgram, restartedProgram, resolveResetConflict, type ProgramState } from "./lib/programLifecycle";
 import { useMomentum } from "./features/momentum/useMomentum";
 import CoachPlan from "./features/coaching/CoachPlan";
-import { alternatingChoice, emptyCoaching, normalizeCoaching, coachActivity, coachTargets, classFuel, homeProjectionStart, walkingMinutes, type CoachSchedule } from "./features/coaching/plan";
+import { BlockProgress, WeekRail } from "./features/coaching/BlockProgress";
+import { alternatingChoice, emptyCoaching, normalizeCoaching, coachActivity, coachTargets, classFuel, homeProjectionStart, threeDayStart, walkingMinutes, type CoachSchedule } from "./features/coaching/plan";
+import { fullBodySession, strengthSets, strengthStage, homeFuel, phases, focus, repChange, type StrengthStage, type FullBodyDay } from "./features/coaching/threeDay";
 import { alternatingSets, alternatingStageFor, alternatingStages, alternatingTargets, isAlternatingStage, type AlternatingStage } from "./features/coaching/alternating";
 import { MealPrepPlanner } from "./features/mealPrep/MealPrepPlanner";
 import { createMealPrep, normalizeMealPrep, prepBatch, prepBlockFor, prepServing, recipeForPrepSlot, startPrepSchedule, type MealPrepState, type PrepContext } from "./features/mealPrep/plan";
@@ -380,7 +382,7 @@ type SessionTemplate = {
   exerciseIds: string[];
   tasks: string[];
   finisher?: string;
-  connected?: { kind: "home" | "trial" | "class" | "easy"; sets: 1 | 2; targets: Record<string, string>; alternatingStage?: AlternatingStage };
+  connected?: { kind: "home" | "trial" | "class" | "easy"; sets: 1 | 2; targets: Record<string, string>; alternatingStage?: AlternatingStage; strengthStage?: StrengthStage };
 };
 
 type SetLog = {
@@ -717,6 +719,7 @@ function normalizeSessionSnapshot(value: unknown): SessionTemplate | undefined {
   if (value.connected && (!isRecord(value.connected) || !["home", "trial", "class", "easy"].includes(String(value.connected.kind))
     || (value.connected.sets !== 1 && value.connected.sets !== 2) || !isRecord(value.connected.targets)
     || (value.connected.alternatingStage !== undefined && (value.connected.kind !== "home" || !isAlternatingStage(value.connected.alternatingStage)))
+    || (value.connected.strengthStage !== undefined && (value.connected.kind !== "home" || !isAlternatingStage(value.connected.strengthStage) || value.connected.alternatingStage !== undefined))
     || !Object.values(value.connected.targets).every(target => typeof target === "string"))) return undefined;
   return value as SessionTemplate;
 }
@@ -2045,6 +2048,7 @@ const exerciseMap: Record<string, Exercise> = {
   },
   "seated-db-overhead": {
     id: "seated-db-overhead",
+    youtubeId: "qEwKCR5JCog",
     name: "Seated Dumbbell Overhead Press",
     shortName: "DB shoulder press",
     family: "push",
@@ -2082,6 +2086,7 @@ const exerciseMap: Record<string, Exercise> = {
   },
   "incline-reverse-fly": {
     id: "incline-reverse-fly",
+    youtubeId: "Smof_df5Tng",
     name: "Incline Reverse Fly",
     shortName: "Reverse fly",
     family: "pull",
@@ -2536,6 +2541,18 @@ for (const [id, sourceId] of [["warmup-ramp-home-wall-sit", "wall-sit"], ["warmu
 // Preparation alternatives use their own warm-up identities. Saving one must
 // never overwrite the working exercise's swap, completed sets, or load history.
 const bodyweightQuadPrepIds = ["warmup-ramp-home-wall-sit", "warmup-ramp-home-reverse-nordic", "warmup-ramp-home-seated-quad"];
+exerciseMap["warmup-ramp-seated-db-overhead"] = {
+  ...exerciseMap["seated-db-overhead"], id: "warmup-ramp-seated-db-overhead", family: "warmup",
+  name: "Seated Dumbbell Shoulder Press Warm-Up", shortName: "Shoulder warm-up", swapIds: undefined,
+  reps: "6-8 easy reps", rest: "45-60 sec", progression: "Keep this lighter than your working sets.",
+  cues: ["Use a very light pair of dumbbells. Stop well before fatigue.", ...exerciseMap["seated-db-overhead"].cues],
+};
+exerciseMap["warmup-ramp-db-rdl"] = {
+  ...exerciseMap["db-rdl"], id: "warmup-ramp-db-rdl", family: "warmup",
+  name: "Dumbbell Romanian Deadlift Warm-Up", shortName: "Hinge warm-up", swapIds: undefined,
+  reps: "6 easy reps", rest: "45-60 sec", progression: "Practice the hinge without tiring your legs.",
+  cues: ["Use very light dumbbells, clearly below your working load.", ...exerciseMap["db-rdl"].cues],
+};
 for (const id of bodyweightQuadPrepIds) exerciseMap[id].swapIds = bodyweightQuadPrepIds.filter(option => option !== id);
 exerciseMap["warmup-ramp-home-seated-quad"].trainingLocation = "upstairs";
 exerciseMap["warmup-ramp-home-seated-quad"].locationNote = "Use a stable chair in your unit for this easy preparation, then head downstairs for the equipment work.";
@@ -3762,6 +3779,9 @@ function readinessCopy(status: ReadinessStatus) {
 }
 
 function exercisePriorityFor(exercise: Exercise, planDay: PlanDay): ExercisePriority {
+  // Direct arm work is prescribed on normal A/B/C days. An easier day
+  // can still drop it, but finishing the last main lift must not tick it off.
+  if (planDay.session.connected?.strengthStage && exercise.family === "arms") return "accessory";
   if (exercise.priority) return exercise.priority;
   if (planDay.session.type === "cardio" && exercise.family === "cardio") return "main";
   if (isRampWarmup(exercise) || exercise.family === "warmup") return "accessory";
@@ -3852,6 +3872,7 @@ function scheduledExercisesForDay(planDay: PlanDay, log?: DayLog) {
     .filter((exercise) => exerciseIntroductionWeek(planDay, exercise.id) <= week)
     .filter((exercise) => {
       if (readiness !== "yellow") return true;
+      if (planDay.session.connected?.strengthStage && exercise.family === "arms") return false;
       return exercisePriorityFor(exercise, planDay) !== "optional";
     })
     // Stable grouping changes only travel order, never exercise IDs or saved logs.
@@ -3893,6 +3914,7 @@ function recommendedSets(
   if (planDay.session.connected) {
     if (exercise.family === "warmup" || exercise.family === "cardio") return 1;
     if (readinessStatus === "red" || readinessStatus === "yellow") return 1;
+    if (planDay.session.connected.strengthStage) return strengthSets(planDay.session.connected.strengthStage, originalExercise.id);
     const stage = planDay.session.connected.alternatingStage;
     if (stage) return alternatingSets(stage, originalExercise.id);
     // Two lifts earn one training level. After eight completed home lifts,
@@ -5243,6 +5265,11 @@ function targetForExercise(planDay: PlanDay, exercise: Exercise) {
 
 function progressionForExercise(planDay: PlanDay, exercise: Exercise) {
   const week = coachingWeek(planDay);
+  if (planDay.session.connected?.strengthStage) {
+    if (exercise.id === "glute-bridge") return "Build to 15 controlled reps, then pause a little longer at the top. Keep this one bodyweight only.";
+    if (exercise.family === "warmup" || isRampWarmup(exercise) || !tracksWeight(exercise)) return exercise.progression;
+    return `Aim for ${targetForExercise(planDay, exercise)}. Keep the same setup. Reach the top on every set twice with good form and about two reps left, then check the next weight suggestion.`;
+  }
   if (exercise.family === "warmup") return warmupProgressionForExercise(planDay, exercise);
   if (exercise.family === "core") {
     return `${exercise.progression} Core training builds the abdominal muscles; nutrition and overall fat loss determine how visible they become. This app does not claim spot reduction.`;
@@ -5800,7 +5827,8 @@ function coachPlanDays(days: PlanDay[], schedule: CoachSchedule, logs: Record<st
   let blockStart = "", lastQualified = "", qualifying = 0;
   return days.map(day => {
     const log = normalizeDayLog(logs[day.iso]);
-    const rhythm = alternatingChoice(schedule, day.iso);
+    const threeStart = threeDayStart(schedule, day.iso);
+    const rhythm = threeStart ? { effectiveOn: threeStart } : alternatingChoice(schedule, day.iso);
     if (rhythm && blockStart !== rhythm.effectiveOn) {
       blockStart = rhythm.effectiveOn;
       lastQualified = "";
@@ -5812,7 +5840,7 @@ function coachPlanDays(days: PlanDay[], schedule: CoachSchedule, logs: Record<st
       qualifying = 0;
     }
     const observe = (planned: PlanDay) => {
-      if (rhythm && day.iso <= today && qualifiesForAlternatingStage(planned, log)) {
+      if (rhythm && day.iso <= today && Boolean(threeStart) === Boolean(planned.session.connected?.strengthStage) && qualifiesForStage(planned, log)) {
         lastQualified = day.iso;
         qualifying += 1;
       }
@@ -5821,12 +5849,23 @@ function coachPlanDays(days: PlanDay[], schedule: CoachSchedule, logs: Record<st
     if (log.sessionSnapshot) return observe({ ...day, session: log.sessionSnapshot });
     if (day.iso < homeFrom || log.completed || Object.values(log.exercises).some(rows => rows.some(set => set.done || (!rhythm && (set.weight || set.reps))))) return day;
     let plan = coachActivity(schedule, start, day.iso);
-    if ((rhythm || day.iso >= today) && (plan.activity === "strength-a" || plan.activity === "strength-b")) {
+    if ((rhythm || day.iso >= today) && plan.activity.startsWith("strength-")) {
       const used = usedLifts.get(day.week) ?? 0;
       const tooClose = actualLiftDates.some(date => date !== day.iso && (!rhythm || date < day.iso) && Math.abs(diffDays(date, day.iso)) < 2);
       if (tooClose) plan = { activity: "recovery", title: "Recovery after recorded training", minutes: 0, class: null };
       else if (!rhythm && used >= 2) plan = { activity: "walk", title: "Easy home walk", minutes: 10, class: null };
       else usedLifts.set(day.week, used + 1);
+    }
+    if (threeStart && plan.activity.startsWith("strength-")) {
+      const slot = plan.activity as FullBodyDay;
+      const level = strengthStage(qualifying);
+      const session = fullBodySession(slot, level);
+      return observe({ ...day, session: {
+        title: plan.title, code: slot.slice(-1).toUpperCase(), type: "strength",
+        time: level < 2 ? "40-50 min" : level < 4 ? "45-55 min" : "50-60 min",
+        summary: session.summary, accent: slot, exerciseIds: session.ids, tasks: [],
+        connected: { kind: "home", sets: 2, targets: session.targets, strengthStage: level },
+      } });
     }
     const strength = plan.activity === "strength-a" || plan.activity === "strength-b";
     const stage = strength && rhythm ? alternatingStageFor(qualifying) : undefined;
@@ -5923,8 +5962,44 @@ function qualifiesForTrainingCredit(planDay: PlanDay, log: DayLog) {
     readinessStatusFor(log.readiness) !== "red" && isPlanDayComplete(planDay, log);
 }
 
-function qualifiesForAlternatingStage(day: PlanDay, log: DayLog) {
-  if (!day.session.connected?.alternatingStage || readinessStatusFor(log.readiness) !== "green" || !qualifiesForTrainingCredit(day, log)) return false;
+function progressive(session: SessionTemplate) {
+  return Boolean(session.connected?.alternatingStage || session.connected?.strengthStage);
+}
+
+// Calendar adherence, earned volume and strength changes answer different
+// questions. Completing a day need not imply that every rep was measured.
+function blockSummary(days: PlanDay[], logs: Record<string, DayLog>, start: string, today: string) {
+  const week = Math.floor(Math.max(0, diffDays(start, today)) / 7);
+  const weekStart = addDays(start, week * 7);
+  const lifts = days.filter(d => d.iso >= start && d.session.connected?.strengthStage);
+  const thisWeek = lifts.filter(d => d.iso >= weekStart && d.iso < addDays(weekStart, 7));
+  const history = lifts.filter(d => d.iso <= today && logs[d.iso]);
+  const completed = history.filter(d => qualifiesForTrainingCredit(d, normalizeDayLog(logs[d.iso])));
+  const qualified = completed.filter(d => qualifiesForStage(d, normalizeDayLog(logs[d.iso])));
+  let last = today;
+  let count = 0;
+  for (const d of qualified.reverse()) {
+    if (diffDays(d.iso, last) > 21) break;
+    last = d.iso;
+    count++;
+  }
+  const comparisons = ["machine-chest-press", "single-arm-row", "db-rdl"].map(id => ({
+    name: exerciseMap[id].shortName,
+    result: repChange(history.flatMap(d => {
+      const log = normalizeDayLog(logs[d.iso]);
+      const first = log.exercises[id]?.[0];
+      if (!first?.done || !scheduledExercisesForDay(d, log).some(m => activeExerciseFor(m, log).id === id)) return [];
+      const weight = Number(first.weight.replace(",", "."));
+      const reps = Number(first.reps);
+      return Number.isFinite(weight) && weight > 0 && Number.isInteger(reps) && reps > 0 ? [{ weight, reps }] : [];
+    })),
+  }));
+  return { week: week + 1, completed: completed.length, qualified: count, scheduled: thisWeek.length,
+    weekly: completed.filter(d => d.iso >= weekStart).length, comparisons };
+}
+
+function qualifiesForStage(day: PlanDay, log: DayLog) {
+  if (!progressive(day.session) || readinessStatusFor(log.readiness) !== "green" || !qualifiesForTrainingCredit(day, log)) return false;
   if (Object.values(log.exercises).some(rows => rows.some(row => row.done && row.effort === "very-hard"))) return false;
   return scheduledExercisesForDay(day, log).every((original, index) => {
     const exercise = activeExerciseFor(original, log);
@@ -5942,7 +6017,7 @@ function fuelForProjectedDay(day: PlanDay, saved: DayLog | undefined, privateAct
   const log = normalizeDayLog(saved);
   const session = log.sessionSnapshot ?? day.session;
   const strengthOrClass = session.type === "strength" || ["trial", "class"].includes(session.connected?.kind ?? "");
-  const alternating = Boolean(session.connected?.alternatingStage);
+  const alternating = progressive(session);
   const actual = strengthOrClass && Object.entries(log.exercises).some(([id, sets]) =>
     (!alternating || Boolean(exerciseMap[id] && !["warmup", "cardio"].includes(exerciseMap[id].family))) && sets.some(set => set.done));
   const skipped = Boolean(log.daySkipReason || (alternating && (readinessStatusFor(log.readiness) === "red" ||
@@ -6007,7 +6082,7 @@ function trainingProgressFor(planDays: PlanDay[], store: TrackerStore, through: 
 function milestoneSessionQuota(planDays: PlanDay[]) {
   // A future alternating switch must not rescore a legacy program. The new
   // cadence has its own earned stages, separate from long-term milestones.
-  return planDays.some(day => day.session.connected?.kind === "home" && !day.session.connected.alternatingStage)
+  return planDays.some(day => day.session.connected?.kind === "home" && !progressive(day.session))
     ? 2 : STRENGTH_SESSIONS_PER_WEEK;
 }
 
@@ -6313,7 +6388,7 @@ function smartLoadSuggestion(
   if (diffDays(previous.day.iso, selectedDay.iso) > 21) {
     return { label: "Return gently", detail: `${lastSummary} More than three weeks have passed. Start lighter if needed and rebuild two recent controlled sessions before increasing.`, tone: "deload" };
   }
-  if (!selectedDay.session.connected?.alternatingStage && isConsolidationWeek(coachingWeek(selectedDay))) {
+  if (!progressive(selectedDay.session) && isConsolidationWeek(coachingWeek(selectedDay))) {
     return { label: "Consolidate", detail: `${lastSummary} Keep the planned easier week. Repeat a comfortable load or reduce it; do not increase load while consolidating.`, tone: "deload" };
   }
   if (previous.rows.some((row) => row.effort === "very-hard") || readinessStatusFor(previous.log.readiness) !== "green") {
@@ -6333,8 +6408,9 @@ function smartLoadSuggestion(
     if (!attempt || !repRange || attempt.skipped || !attempt.top ||
         diffDays(attempt.day.iso, selectedDay.iso) > 21 ||
         readinessStatusFor(attempt.log.readiness) !== "green" ||
-        (!attempt.day.session.connected?.alternatingStage && isConsolidationWeek(coachingWeek(attempt.day)))) return false;
+        (!progressive(attempt.day.session) && isConsolidationWeek(coachingWeek(attempt.day)))) return false;
     const load = numeric(attempt.rows[0]?.weight ?? "");
+    if (selectedDay.session.connected?.strengthStage && !attempt.day.session.connected?.strengthStage) return false;
     return load > 0 && (!selectedDay.session.connected?.alternatingStage || Boolean(attempt.day.session.connected?.alternatingStage))
       && attempt.rows.length >= Math.max(setCount, attempt.requiredSets) &&
       attempt.rows.every((row) => row.done && numeric(row.weight) === load &&
@@ -6544,7 +6620,7 @@ function isRestDay(planDay: PlanDay) {
 
 /** Future dated classes and alternating lifts may be planned, not attended early. */
 function completionIsFuture(planDay: PlanDay, today: string) {
-  return planDay.iso > today && (Boolean(planDay.session.connected?.alternatingStage) || ["trial", "class"].includes(planDay.session.connected?.kind ?? ""));
+  return planDay.iso > today && (progressive(planDay.session) || ["trial", "class"].includes(planDay.session.connected?.kind ?? ""));
 }
 
 function allowsDayEdit(planDay: PlanDay | undefined, log: DayLog, today: string) {
@@ -6629,7 +6705,7 @@ function reconcilePastTracking(
       if (!daysChanged) nextDays = { ...nextDays };
       daysChanged = true;
       nextDays[rawDay.iso] = { ...nextLog, trainingWeek: coachingWeek(planDay),
-        ...(planDay.session.connected?.alternatingStage ? { sessionSnapshot: log.sessionSnapshot ?? planDay.session } : {}) };
+        ...(progressive(planDay.session) ? { sessionSnapshot: log.sessionSnapshot ?? planDay.session } : {}) };
     }
   }
 
@@ -6893,7 +6969,7 @@ export {
   activeExerciseFor, locationGuideForExercise, swapOptionsFor, ExerciseMedia, exerciseMap, exerciseHistoryFor,
   resetProgress, trainingProgressFor, trainingWeekForEdit, coachedDaysForStore, monthlyCheckInForDay, chooseInitialSyncedStore,
   dietRecipes, weeklyDietMealMap,
-  savedMealOverrides, normalizeDietDayLog, moveLoadGuidance, fuelForProjectedDay,
+  savedMealOverrides, normalizeDietDayLog, moveLoadGuidance, fuelForProjectedDay, blockSummary,
 };
 
 export default function Home() {
@@ -7444,6 +7520,11 @@ export default function Home() {
   const selectedDay =
     planDays.find((day) => day.iso === selectedDate) ?? planDays[0];
   const gymDay = resolveGymDay(planDays, currentProgramDate);
+  const threeStart = threeDayStart(store.coaching, currentProgramDate);
+  const block = useMemo(() => threeStart ? blockSummary(planDays, store.days, threeStart, currentProgramDate) : null,
+    [planDays, store.days, threeStart, currentProgramDate]);
+  const railStart = threeStart ?? store.program.startedOn;
+  const railIndex = Math.max(0, gymDay.index - (diffDays(railStart, currentProgramDate) % 7));
   const upcomingAlternatingStage = alternatingChoice(store.coaching, currentProgramDate)
     ? planDays.slice(gymDay.index).find(day => day.session.connected?.alternatingStage)?.session.connected?.alternatingStage : undefined;
   const selectedDietDay =
@@ -7469,7 +7550,7 @@ export default function Home() {
   const selectedSessionTimeDetail = sessionTimeDetailForDay(selectedCoachDay, selectedLog);
   const selectedSessionSummary = sessionSummaryForDay(selectedCoachDay);
   const selectedLocationNote = locationFlowNoteForDay(selectedCoachDay);
-  const selectedDietType = dietDayTypeForPlanDay(selectedDietDay);
+  const selectedDietType = progressive(selectedDietDay.session) && !fuelForProjectedDay(selectedDietDay, store.days[selectedDietDay.iso]) ? "recovery" : dietDayTypeForPlanDay(selectedDietDay);
   const proteinReference = useMemo(() => proteinReferenceFromMetrics(planDays, store.metrics, gymDay.index),
     [planDays, store.metrics, gymDay.index]);
   // Archived private logs remain food evidence during migration; the shared
@@ -7494,7 +7575,7 @@ export default function Home() {
     const planned = planDays.find(day => day.iso === date);
     const homeFrom = !planned && homeProjectionStart(store.coaching);
     const outsideCalendarTraining = !planned && Boolean(homeFrom && date >= homeFrom &&
-      ["class", "strength-a", "strength-b"].includes(coachActivity(store.coaching, store.program.startedOn, date).activity));
+      ["class", "strength-a", "strength-b", "strength-c"].includes(coachActivity(store.coaching, store.program.startedOn, date).activity));
     const training = planned ? fuelForProjectedDay(planned, workout, privateActual)
       : trainingFuelDay(outsideCalendarTraining, privateActual, Boolean(workout?.daySkipReason));
     return {
@@ -7528,22 +7609,34 @@ export default function Home() {
   );
   const selectedPrepBatch = prepBatch(store.mealPrep, selectedDietDay.iso < store.mealPrep.startedOn ? store.mealPrep.startedOn : selectedDietDay.iso, prepContextForDate);
   const plannedPrepServings = selectedPrepBatch.servings.filter((row) => row.date === selectedDietDay.iso);
-  const selectedPrepTotals = plannedPrepServings.reduce((total, row) => ({
-    calories: total.calories + row.serving.calories, protein: total.protein + row.serving.protein,
-  }), { calories: 0, protein: 0 });
+  const selectedPrepTotals = plannedPrepServings.reduce((total, row) => {
+    const recorded = selectedDietLog.meals[row.slot] && selectedDietLog.portions?.[row.slot];
+    const plate = recorded || row.serving;
+    return {
+      calories: total.calories + plate.calories, protein: total.protein + plate.protein,
+      loggedEnergy: total.loggedEnergy + (recorded ? recorded.calories : 0),
+      loggedProtein: total.loggedProtein + (recorded ? recorded.protein : 0),
+      missing: total.missing || Boolean(selectedDietLog.meals[row.slot] && !recorded),
+    };
+  }, { calories: 0, protein: 0, loggedEnergy: 0, loggedProtein: 0, missing: false });
   const usesBatchMenu = selectedDietDay.iso >= store.mealPrep.startedOn;
   const selectedDietTarget = personalizedDietTarget(
     selectedDietType,
     store.settings,
     proteinReference.weight,
   );
-  const gymDietType = gymDay.session.connected?.alternatingStage && !fuelForProjectedDay(gymDay, store.days[gymDay.iso]) ? "recovery" : dietDayTypeForPlanDay(gymDay);
+  const gymDietType = progressive(gymDay.session) && !fuelForProjectedDay(gymDay, store.days[gymDay.iso]) ? "recovery" : dietDayTypeForPlanDay(gymDay);
   const gymDietTarget = personalizedDietTarget(
     gymDietType,
     store.settings,
     proteinReference.weight,
   );
-  const selectedDietCoachNote = dietCoachNoteForDay(selectedDietDay);
+  const selectedMealContext = prepContextForDate(selectedDietDay.iso);
+  const selectedDietCoachNote = !usesBatchMenu ? dietCoachNoteForDay(selectedDietDay)
+    : !selectedMealContext.training
+      ? "Keep regular meals and protein on recovery days. No extra food cuts for missed training."
+      : classFuel(store.coaching, selectedDietDay.iso)?.detail
+        ?? "For an evening lift, eat lunch as planned, have the snack 1-3 hours before training, then dinner afterwards.";
   const selectedDietAccent = selectedDietDay.session.accent;
   const selectedDietWorkoutLog = normalizeDayLog(store.days[selectedDietDay.iso]);
   const selectedDietReadinessStatus = readinessStatusFor(selectedDietWorkoutLog.readiness);
@@ -8904,7 +8997,7 @@ export default function Home() {
       toggleDietMeal(slot);
     };
     return <MealPrepPlanner state={store.mealPrep} date={date} today={calendarDate}
-      sessionGuidance={prepContextForDate(date).training ? classFuel(store.coaching, date) : null}
+      sessionGuidance={prepContextForDate(date).training ? classFuel(store.coaching, date) ?? (selectedDietDay.session.connected?.strengthStage ? homeFuel : null) : null}
       contextForDate={prepContextForDate} onChange={updateMealPrep}
       mealLog={{ eaten: log.eaten, overrides, portions: log.portions }}
       onToggleMeal={toggle} history={date < store.mealPrep.startedOn}
@@ -8936,15 +9029,19 @@ export default function Home() {
           <div className="brand-lockup hub-brand">
             <div>
               <p className="eyebrow">{formatDate(currentProgramDate)}</p>
-              <h1 id="coach-hub-heading">Your day</h1>
-              <span className="hub-greeting">{greeting}</span>
-              <p className="hero-text">{upcomingAlternatingStage ? `Every other day · ${alternatingStages[upcomingAlternatingStage].label}` : `Training Week ${trainingProgress.trainingWeek} · ${phaseForWeek(trainingProgress.trainingWeek).title}. Your pace, not a deadline.`}</p>
+              <h1 id="coach-hub-heading">{greeting}</h1>
+              <p className="hero-text">{block ? "Full body · Three days a week" : upcomingAlternatingStage ? `Every other day · ${alternatingStages[upcomingAlternatingStage].label}` : `Training Week ${trainingProgress.trainingWeek} · ${phaseForWeek(trainingProgress.trainingWeek).title}`}</p>
             </div>
           </div>
           <a className={`hub-save-status ${localSaveError ? "error" : ""}`} href="#coach-account">
             <Icon name="cloud" size={16} /> {localSaveError ? "Check device saving" : syncHeadline}
           </a>
 
+          <WeekRail today={currentProgramDate} days={coachedPlanDays.slice(railIndex, railIndex + 7).map(d => {
+            const log = normalizeDayLog(store.days[d.iso]);
+            return { date: d.iso, title: d.session.title, lift: d.session.type === "strength", rest: isRestDay(d),
+              done: d.iso <= calendarDate && !isRestDay(d) && isPlanDayComplete(d, log), skipped: !isRestDay(d) && Boolean(log.daySkipReason) };
+          })} open={date => { setSelectedDate(date); setActiveSection("today"); setAppMode("workout"); }} />
           <div className="hub-choice-grid">
             <button
               className="hub-choice-card workout"
@@ -8955,7 +9052,7 @@ export default function Home() {
                 <span><Icon name="dumbbell" size={20} /> Training <Icon name="chevronRight" size={18} /></span>
                 <strong>{gymDay.session.title}</strong>
                 <small>{isRestDay(gymCoachDay) ? "Rest is part of your plan. No check-in needed." : gymMoveRows.find((move) => !move.isComplete && !move.isSkipped)?.activeExercise.name ?? (gymSessionResolved ? "Session recorded" : "Recovery day")}</small>
-                <span className="hub-next-label">{isRestDay(gymCoachDay) ? "View rest day" : gymSessionResolved ? "Review workout" : "Continue training"}</span>
+                <span className="hub-next-label">{isRestDay(gymCoachDay) ? "View rest day" : gymSessionResolved ? "Review workout" : completedMoveCount && selectedDay.iso === gymDay.iso ? "Continue training" : "View workout"}</span>
               </div>
               <div className="hub-destination-progress">{isRestDay(gymCoachDay) ? <span>Planned rest</span> : <><progress aria-label="Today's workout progress" value={gymMoveRows.filter(move => move.isComplete).length} max={Math.max(1,gymMoveRows.length)} /><span>{gymMoveRows.filter(move => move.isComplete).length}/{gymMoveRows.length} complete</span></>}</div>
             </button>
@@ -8964,16 +9061,18 @@ export default function Home() {
               type="button"
               onClick={() => switchProductMode("diet")}
             >
+              {nextMealRecipe?.photo && <img key={nextMealRecipe.photo} className="meal-cover" alt="" src={nextMealRecipe.photo} onError={e => { e.currentTarget.hidden = true; }} />}
               <div className="hub-choice-content">
                 <span><Icon name="cart" size={20} /> Meals <Icon name="chevronRight" size={18} /></span>
-                <strong>{gymDietTarget.label}</strong>
-                <small>{nextMealSlot && nextMealRecipe ? `${nextMealSlot.label}: ${nextMealRecipe.shortTitle}` : "All meals recorded"}</small>
+                <strong>{nextMealRecipe?.shortTitle ?? "Meals complete"}</strong>
+                <small>{nextMealSlot ? `${nextMealSlot.label} · ${gymDietTarget.label}` : "All meals recorded"}</small>
                 <span className="hub-next-label">{dietMealSlots.some((slot) => !normalizeDietDayLog(store.dietDays[currentProgramDate]).meals[slot.id]) ? "Plan your next meal" : "Review nutrition"}</span>
               </div>
-              <div className="hub-destination-progress"><progress aria-label="Today's meal progress" value={Object.values(normalizeDietDayLog(store.dietDays[currentProgramDate]).meals).filter(Boolean).length} max={4} /><span>{Object.values(normalizeDietDayLog(store.dietDays[currentProgramDate]).meals).filter(Boolean).length}/4 eaten</span></div>
+              <div className="hub-destination-progress"><progress aria-label="Today's meal progress" value={Object.values(todayMealLog.meals).filter(Boolean).length} max={4} /><span>{Object.values(todayMealLog.meals).filter(Boolean).length}/4 eaten</span></div>
             </button>
           </div>
         </section>
+        {block && <BlockProgress summary={block} />}
         <CoachPlan key={`${session?.user.id ?? "guest"}:${store.program.resetId}`} state={store.coaching} start={store.program.startedOn} today={calendarDate}
           disabled={!isHydrated || !authResolved || Boolean(session && (!ownerProgramReady || (!store.coaching.legacyImported && ["checking", "unavailable"].includes(momentum.access))))}
           completedLifts={trainingProgress.credits}
@@ -8999,7 +9098,8 @@ export default function Home() {
               const existing = current.days[calendarDate];
               const planned = planDays.find(day => day.iso === calendarDate);
               const changesToday = !sameData(coachActivity(current.coaching, current.program.startedOn, calendarDate), coachActivity(coaching, current.program.startedOn, calendarDate))
-                || !sameData(alternatingChoice(current.coaching, calendarDate), alternatingChoice(coaching, calendarDate));
+                || !sameData(alternatingChoice(current.coaching, calendarDate), alternatingChoice(coaching, calendarDate))
+                || threeDayStart(current.coaching, calendarDate) !== threeDayStart(coaching, calendarDate);
               if (changesToday && existing && !existing.sessionSnapshot && planned && (existing.completed || Object.values(existing.exercises).some(rows => rows.some(set => set.done || set.weight || set.reps))))
                 days[calendarDate] = { ...existing, sessionSnapshot: planned.session };
               return { ...current, coaching, days };
@@ -9259,9 +9359,9 @@ export default function Home() {
           </details>
         </section>
 
-        <TrainingJourney week={trainingProgress.trainingWeek} credits={trainingProgress.credits}
+        {!block && <TrainingJourney week={trainingProgress.trainingWeek} credits={trainingProgress.credits}
           inWeek={trainingProgress.inWeek} sessions={trainingProgress.sessions} complete={trainingProgress.isComplete}
-          startedOn={formatDate(store.program.startedOn, "short")} onContinue={() => switchProductMode("workout")} />
+          startedOn={formatDate(store.program.startedOn, "short")} onContinue={() => switchProductMode("workout")} />}
         {trainingProgress.lastCompletedOn && diffDays(trainingProgress.lastCompletedOn, calendarDate) > 21 && (
           <p className="returning-coach-note"><strong>Welcome back.</strong> Your earned progress is still here. Start with comfortable loads, check your readiness, and rebuild consistency before increasing weight.</p>
         )}
@@ -9392,7 +9492,7 @@ export default function Home() {
 
         <section className="diet-summary-panel" aria-labelledby="diet-heading">
           <div>
-            <p className="eyebrow">Today&apos;s nutrition</p>
+            <p className="eyebrow">{usesBatchMenu ? selectedMealContext.training ? "Training fuel" : "Recovery fuel" : "Nutrition history"}</p>
             <h2 id="diet-heading">
               {usesBatchMenu ? "Meal plan" : selectedDietTarget.label}
             </h2>
@@ -9402,11 +9502,20 @@ export default function Home() {
               <p>{selectedDietCoachNote}</p>
             </details>
           </div>
-          {usesBatchMenu ? <div className="diet-target-grid">
-            <div><span>Lunch + dinner</span><strong>Same batch</strong></div>
-            <div><span>Cooking rhythm</span><strong>Every {selectedPrepBatch.block.days} days</strong></div>
-            <div><span>Planned food · estimate</span><strong>~{Math.round(selectedPrepTotals.calories).toLocaleString()} kcal</strong></div>
-            <div><span>Planned protein · estimate</span><strong>~{Math.round(selectedPrepTotals.protein)} g</strong></div>
+          {usesBatchMenu ? <div className="fuel-budget">
+            <div className="block-line"><strong>{dietCompletedMealCount}/4 meals eaten</strong><span>{selectedPrepBatch.block.days}-day batch</span></div>
+            {selectedPrepTotals.missing ? <p>Earlier meals lack portion data. Totals unavailable.</p> :
+              <div className="fuel-meters">{[
+                { name: "Energy", unit: "kcal", used: selectedPrepTotals.loggedEnergy, total: selectedPrepTotals.calories },
+                { name: "Protein", unit: "g", used: selectedPrepTotals.loggedProtein, total: selectedPrepTotals.protein },
+              ].map(m => <div key={m.name}>
+                <small>{m.name} · logged / planned</small>
+                <div><strong>{Math.round(m.used).toLocaleString()}</strong> / {Math.round(m.total).toLocaleString()} {m.unit}</div>
+                <progress aria-label={m.name + " logged"} value={m.used} max={m.total || 1} />
+              </div>)}</div>}
+            {selectedMealContext.nutrition && <p className="fuel-target">
+              Target: {selectedMealContext.nutrition.calories.toLocaleString()} kcal · {selectedMealContext.nutrition.protein} g protein
+            </p>}
           </div> : <div className="diet-target-grid">
             <div>
               <span>Calorie target</span>
@@ -9462,7 +9571,7 @@ export default function Home() {
             >
               {weekOptions.map((week) => (
                 <option key={week.value} value={week.value}>
-                  {week.label} · {week.detail}
+                  Week of {dateFromIso(week.value).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "2-digit" })}
                 </option>
               ))}
             </select>
@@ -9471,8 +9580,11 @@ export default function Home() {
             {currentDietWeekDays.map((day) => {
               const log = normalizeDietDayLog(store.dietDays[day.iso]);
               const batchDay = day.iso >= store.mealPrep.startedOn;
-              const foodCalories = batchDay ? prepBatch(store.mealPrep, day.iso, prepContextForDate).servings
-                .filter((row) => row.date === day.iso).reduce((sum, row) => sum + row.serving.calories, 0) : null;
+              const servings = batchDay ? prepBatch(store.mealPrep, day.iso, prepContextForDate).servings
+                .filter(row => row.date === day.iso) : [];
+              const missingPortion = servings.some(row => log.meals[row.slot] && !log.portions?.[row.slot]);
+              const foodCalories = servings.reduce((sum, row) =>
+                sum + (log.meals[row.slot] ? log.portions?.[row.slot]?.calories ?? 0 : row.serving.calories), 0);
               return (
                 <button
                   key={day.iso}
@@ -9485,7 +9597,7 @@ export default function Home() {
                   <span>{day.dayName.slice(0, 3)}</span>
                   <strong>{dateFromIso(day.iso).getDate()}</strong>
                   <small>
-                    {log.completed ? "Completed" : foodCalories !== null ? `~${foodCalories.toLocaleString()} kcal` : personalizedDietTarget(
+                    {log.completed ? <Check aria-label="Completed" size={16} /> : missingPortion ? "N/A" : batchDay ? <>{foodCalories}<br />kcal</> : personalizedDietTarget(
                       dietDayTypeForPlanDay(day),
                       store.settings,
                       proteinReference.weight,
@@ -9496,19 +9608,19 @@ export default function Home() {
             })}
           </nav>
           <div className="strip-actions diet-date-actions">
-            <button type="button" onClick={() => setSelectedDietDate(previousDietDay.iso)}>
-              Prev
+            <button type="button" aria-label="Previous diet day" onClick={() => setSelectedDietDate(previousDietDay.iso)}>
+              <ChevronLeft size={18} aria-hidden="true" />
             </button>
             <button type="button" onClick={() => setSelectedDietDate(closestProgramDate(new Date(), store.program.startedOn))}>
               Today
             </button>
-            <button type="button" onClick={() => setSelectedDietDate(nextDietDay.iso)}>
-              Next
+            <button type="button" aria-label="Next diet day" onClick={() => setSelectedDietDate(nextDietDay.iso)}>
+              <ChevronRight size={18} aria-hidden="true" />
             </button>
           </div>
         </section>
 
-        <section className="diet-progress-panel" aria-label="Diet progress">
+        {!usesBatchMenu && <section className="diet-progress-panel" aria-label="Diet progress">
           <div className="progress-meter">
             <div>
               <span>Meal progress</span>
@@ -9523,14 +9635,14 @@ export default function Home() {
           <span className={`diet-status-chip ${dietDayComplete ? "complete" : "open"}`}>
             {dietDayComplete ? "Diet day complete" : "Meals open"}
           </span>
-        </section>
+        </section>}
 
         {usesBatchMenu ? <>
           {renderSharedPrep(selectedDietDay.iso)}
           <details className="diet-coach-note prep-fuel-disclosure">
             <summary>Training fuel & daily notes</summary>
-            <p>{prepContextForDate(selectedDietDay.iso).training
-              ? "Keep lunch complete. Eat your familiar yogurt-and-fruit snack 60-120 minutes before after-work lifting; for class, a normal meal 2-3 hours before is another option. Have dinner after training. No extra shake is required."
+            <p>{selectedMealContext.training
+              ? "Keep lunch complete. Have your planned snack 1-3 hours before an evening workout, then dinner afterwards. No extra shake is required."
               : "Keep regular meals and protein on easier days, too. No meals are removed to make up for missed training."}</p>
             <p>Bring water. If you feel faint, stop and sit or lie down; food cannot guarantee this will not happen.</p>
             <label className="notes-field">Today&apos;s note<textarea value={selectedDietLog.notes}
@@ -10088,18 +10200,18 @@ export default function Home() {
             {!["trial", "class"].includes(gymDay.session.connected?.kind ?? "") && <details className="gym-session-guidance">
               <summary>
                 <span>Session guidance</span>
-                <strong>{gymReadinessCopy.label} · {gymDay.session.connected?.kind === "home" ? "Comfortable effort" : gymPhase.rir}</strong>
+                <strong>{gymReadinessCopy.label} · {gymDay.session.connected?.strengthStage ? "Full body" : gymDay.session.connected?.kind === "home" ? "Comfortable effort" : gymPhase.rir}</strong>
               </summary>
               <div className={`gym-coach-strip readiness-${gymReadinessStatus}`}>
                 <div>
                   <span>Today</span>
-                  <strong>{gymDay.session.connected?.alternatingStage ? alternatingStages[gymDay.session.connected.alternatingStage].label : gymDay.session.connected?.kind === "home" ? "Home A/B" : gymPhase.title}</strong>
-                  <small>Training Week {gymTrainingWeek} · {gymDay.session.connected?.kind === "home" ? gymSessionTime : `${gymPhase.timeCap} · ${gymSessionTime}`}</small>
+                  <strong>{gymDay.session.connected?.strengthStage ? phases[gymDay.session.connected.strengthStage].name : gymDay.session.connected?.alternatingStage ? alternatingStages[gymDay.session.connected.alternatingStage].label : gymDay.session.connected?.kind === "home" ? "Home A/B" : gymPhase.title}</strong>
+                  <small>{block && gymDay.session.connected?.strengthStage ? `Full body · Week ${block.week}` : `Training Week ${gymTrainingWeek}`} · {gymDay.session.connected?.kind === "home" ? gymSessionTime : `${gymPhase.timeCap} · ${gymSessionTime}`}</small>
                 </div>
                 <div>
-                  <span>RIR target</span>
-                  <strong>{gymDay.session.connected?.kind === "home" ? "3–4 clean reps available" : gymPhase.rir}</strong>
-                  <small>{gymDay.session.connected?.kind === "home" ? "Keep several comfortable repetitions available; follow each movement's own target. No need to train to failure." : rirExplanationForWeek(gymTrainingWeek)}</small>
+                  <span>Working effort</span>
+                  <strong>{gymDay.session.connected?.strengthStage ? gymReadinessStatus === "green" ? "About 2 clean reps left" : "Easy effort" : gymDay.session.connected?.kind === "home" ? "3–4 clean reps available" : gymPhase.rir}</strong>
+                  <small>{gymDay.session.connected?.kind === "home" ? "Keep warm-ups easy and stop before form breaks. Never hold your breath." : rirExplanationForWeek(gymTrainingWeek)}</small>
                 </div>
                 <div>
                   <span>Readiness</span>
@@ -10403,12 +10515,12 @@ export default function Home() {
 
       <div className="layout-grid">
         <section className={`workout-panel today-command-panel ${selectedDay.session.accent}`} aria-labelledby="today-heading">
-          <div className="today-command-header">
+          <div className={`today-command-header${selectedDay.session.connected?.strengthStage ? " full-body-heading" : ""}`}>
             <div>
-              <p className="eyebrow">{sessionTypeLabels[selectedDay.session.type]}</p>
+              <p className="eyebrow">{selectedDay.session.connected?.strengthStage ? focus[selectedDay.session.accent as FullBodyDay] : sessionTypeLabels[selectedDay.session.type]}</p>
               <h2 id="today-heading">{selectedDay.session.title}</h2>
               <p className="today-command-date">
-                {formatDate(selectedDay.iso)} · Training Week {selectedTrainingWeek}
+                {selectedDay.session.connected?.strengthStage ? selectedSessionTime : `${formatDate(selectedDay.iso)} · Training Week ${selectedTrainingWeek}`}
               </p>
               <p className="today-session-count">{isRestDay(selectedCoachDay) ? "Rest is planned. No tasks or completion check needed." : workoutMoveRows.length
                 ? `${completedMoveCount} of ${workoutMoveRows.length} movements complete`
@@ -10417,9 +10529,9 @@ export default function Home() {
                 max={workoutMoveRows.length || selectedDay.session.tasks.length || 1}
                 value={workoutMoveRows.length ? completedMoveCount : completedTaskCount} />}
               {selectedDay.iso !== currentProgramDate && <button className="back-to-today" type="button" onClick={goToCurrentProgramDay}>Back to Today</button>}
-              <span className={`day-status-chip ${selectedDayStatus}`}>
+              {(!selectedDay.session.connected?.strengthStage || selectedDayStatus !== "incomplete") && <span className={`day-status-chip ${selectedDayStatus}`}>
                 {selectedDayStatusText}
-              </span>
+              </span>}
             </div>
             <div className="today-actions">
               {nextOpenMove && (
@@ -10428,7 +10540,7 @@ export default function Home() {
                   type="button"
                   onClick={focusNextTodayMove}
                 >
-                  <Icon name="activity" size={18} /> Continue Today
+                  <Icon name="activity" size={18} /> {selectedDay.session.connected?.strengthStage && !completedMoveCount ? "Start workout" : "Continue Today"}
                 </button>
               )}
               {selectedExercises.length > 0 && (
@@ -10461,6 +10573,16 @@ export default function Home() {
             </div>
           </div>
 
+          {selectedDay.session.connected?.strengthStage && <div className="strength-cue">
+            <Dumbbell size={19} aria-hidden="true" /><div>
+            <strong>{selectedReadinessStatus === "green" ? phases[selectedDay.session.connected.strengthStage].name : selectedReadinessCopy.label}</strong>
+            <p>{selectedReadinessStatus !== "green" ? selectedReadinessCopy.detail : selectedDayComplete
+              ? qualifiesForStage(selectedCoachDay, selectedLog) ? "This session counts toward your next training stage." : "Session recorded. No extra sets needed. Check reps, pounds and feel to track progression."
+              : "Last reps should feel challenging, with about two good reps left. Log reps and effort. Keep warm-ups easy."}</p>
+            </div></div>}
+          {isRestDay(selectedCoachDay) && threeDayStart(store.coaching, selectedDay.iso) && <div className="strength-cue"><Activity size={19} aria-hidden="true" /><div>
+            <strong>Recovery, not a missed workout</strong>
+            <p>Start with a 10-minute walk after lunch. When that feels easy, add another after work or walk on the treadmill. Full rest is fine.</p></div></div>}
           <div className={`today-coach-prompt ${selectedDayStatus}`} aria-live="polite">
             <span className="today-coach-icon"><Sparkles aria-hidden="true" size={19} /></span>
             <div>
@@ -10681,9 +10803,9 @@ export default function Home() {
           )}
 
           {!isRestDay(selectedCoachDay) && !["trial", "class"].includes(selectedDay.session.connected?.kind ?? "") && <details className="today-session-guidance">
-            <summary><span>Session guidance</span><strong>{selectedDay.session.connected?.kind === "home" ? "Home A/B · earned progression" : `${phase.title} · ${phase.rir}`}</strong></summary>
+            <summary><span>Session guidance</span><strong>{selectedDay.session.connected?.strengthStage ? "Full body · 3 days" : selectedDay.session.connected?.kind === "home" ? "Home A/B · earned progression" : `${phase.title} · ${phase.rir}`}</strong></summary>
             <div><p className="plan-note">{selectedSessionSummary}</p>
-              {selectedDay.session.connected?.alternatingStage ? <p className="phase-note"><strong>{alternatingStages[selectedDay.session.connected.alternatingStage].label}:</strong> {alternatingStages[selectedDay.session.connected.alternatingStage].detail} Log set feel and actual reps or hold time to earn the next stage.</p> : selectedDay.session.connected?.kind === "home" ? <p className="phase-note">Follow the set counts shown on each movement. Two completed home lifts earn one training week. From Training Week 5, press and row receive one extra set; other movements keep their planned set counts. Keep familiar exercises and build clean reps before pounds. Record weight, reps and set feel for guidance. Skipped days do not advance your training level.</p> : <>
+              {selectedDay.session.connected?.strengthStage ? <p className="phase-note">Stay shallow on wall sits. Switch to seated knee extensions without weight if needed. Stop for pain or dizziness. Don't try to finish a set through symptoms.</p> : selectedDay.session.connected?.alternatingStage ? <p className="phase-note"><strong>{alternatingStages[selectedDay.session.connected.alternatingStage].label}:</strong> {alternatingStages[selectedDay.session.connected.alternatingStage].detail} Log set feel and actual reps or hold time to earn the next stage.</p> : selectedDay.session.connected?.kind === "home" ? <p className="phase-note">Follow the set counts shown on each movement. Two completed home lifts earn one training week. From Training Week 5, press and row receive one extra set; other movements keep their planned set counts. Keep familiar exercises and build clean reps before pounds. Record weight, reps and set feel for guidance. Skipped days do not advance your training level.</p> : <>
               <p className="phase-note">{phase.note}</p>
               <p className="phase-note"><strong>{phase.title}:</strong> {phase.sets} · {phase.timeCap} target · {phase.rir}.</p></>}
               <p className="location-flow-note"><strong>Home/gym split:</strong> {selectedLocationNote}</p>
@@ -10831,10 +10953,11 @@ export default function Home() {
         </section>
 
         <aside className="side-panel" aria-label="Progress and check-ins">
+          {block && <BlockProgress summary={block} expanded />}
           <section className="metric-panel progress-card progress-story-card">
             <div className="progress-story-heading">
               <div>
-                <p className="eyebrow"><Sparkles aria-hidden="true" size={14} /> Your journey</p>
+                <p className="eyebrow"><Sparkles aria-hidden="true" size={14} /> {block ? "All training history" : "Your journey"}</p>
                 <h2>Training Week {trainingProgress.trainingWeek} of 26</h2>
                 <p>{phaseForWeek(trainingProgress.trainingWeek).title} · {stats.percent}% of your training journey earned</p>
               </div>
@@ -10842,16 +10965,17 @@ export default function Home() {
             </div>
             <div className="program-map" aria-label="26-week program map">
               {Array.from({ length: TRAINING_WEEKS }, (_, weekIndex) => {
-                const completed = Math.max(0, Math.min(3, trainingProgress.credits - weekIndex * 3));
-                const percent = Math.round(completed / 3 * 100);
-                const linkedDay = trainingProgress.creditedDays[weekIndex * 3];
+                const quota = trainingProgress.sessions;
+                const completed = Math.max(0, Math.min(quota, trainingProgress.credits - weekIndex * quota));
+                const percent = Math.round(completed / quota * 100);
+                const linkedDay = trainingProgress.creditedDays[weekIndex * quota];
                 return (
                 <button
                   key={weekIndex}
-                  className={`${completed === 3 ? "complete" : completed > 0 ? "started" : ""} ${weekIndex + 1 === trainingProgress.trainingWeek ? "current" : ""}`}
+                  className={`${completed === quota ? "complete" : completed > 0 ? "started" : ""} ${weekIndex + 1 === trainingProgress.trainingWeek ? "current" : ""}`}
                   type="button"
                   disabled={weekIndex + 1 > trainingProgress.trainingWeek}
-                  title={`Training Week ${weekIndex + 1}: ${completed} of 3 lifts earned`}
+                  title={`Training Week ${weekIndex + 1}: ${completed} of ${quota} lifts earned`}
                   aria-label={`Training Week ${weekIndex + 1}, ${percent}% earned`}
                   onClick={() => {
                     setSelectedDate(linkedDay?.iso ?? currentProgramDate);

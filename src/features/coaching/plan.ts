@@ -14,6 +14,7 @@ export type ClassChoice = {
   scheduledOn?: string;
   rhythm?:
     | { kind: "twice-weekly" }
+    | { kind: "three-weekly"; anchor: string }
     | { kind: "every-other-day"; anchor: string };
 };
 export type CoachSchedule = {
@@ -57,13 +58,15 @@ export function validChoice(value: unknown): value is ClassChoice {
         object(value.rhythm) &&
         (value.rhythm.kind === "twice-weekly" ||
           (value.rhythm.kind === "every-other-day" &&
-            isCalendarDate(value.rhythm.anchor))))) &&
+            isCalendarDate(value.rhythm.anchor)) ||
+          (value.rhythm.kind === "three-weekly" &&
+            value.rhythm.anchor === value.effectiveOn)))) &&
     (value.scheduledOn === undefined ||
       (isCalendarDate(value.scheduledOn) &&
         value.scheduledOn < value.effectiveOn &&
         value.effectiveOn <= addDays(value.scheduledOn, 365) &&
         object(value.rhythm) &&
-        value.rhythm.kind === "every-other-day" &&
+        (value.rhythm.kind === "every-other-day" || value.rhythm.kind === "three-weekly") &&
         value.rhythm.anchor === value.effectiveOn)) &&
     (value.mode === "home"
       ? value.date === ""
@@ -199,6 +202,12 @@ export function alternatingChoice(state: CoachSchedule, date: string) {
     : null;
 }
 
+// A class can replace a lift without erasing the underlying home program.
+export function threeDayStart(state: CoachSchedule, date: string) {
+  const rhythm = homeRhythmChoice(state, date)?.rhythm;
+  return rhythm?.kind === "three-weekly" ? rhythm.anchor : null;
+}
+
 type ChoiceInput = Omit<
   ClassChoice,
   "id" | "updatedAt" | "effectiveOn" | "scheduledOn"
@@ -212,8 +221,9 @@ export function applyCoachChoice(
   start: string,
   identity: { id: string; updatedAt: string },
 ): CoachSchedule {
-  const anchor =
-    input.rhythm?.kind === "every-other-day" ? input.rhythm.anchor : null;
+  const anchor = input.rhythm && "anchor" in input.rhythm ? input.rhythm.anchor : null;
+  if (input.rhythm?.kind === "three-weekly" && input.rhythm.anchor < first)
+    throw new Error("Choose today or a future first session. Prior workouts stay unchanged.");
   if (
     anchor !== null &&
     (!isCalendarDate(anchor) || anchor < start || anchor > addDays(first, 365))
@@ -232,7 +242,7 @@ export function applyCoachChoice(
     throw new Error(
       "Choose today or a future class date, a valid time, and one or two non-consecutive weekly class days. Duration must be 15–90 minutes.",
     );
-  const next = anchor ? cancelPendingAlternatingSwitch(state, first) : state;
+  const next = input.rhythm ? cancelPendingAlternatingSwitch(state, first) : state;
   const homeFrom = homeProjectionStart(next);
   return {
     ...next,
@@ -324,6 +334,20 @@ export function coachActivity(
       minutes: 0,
       class: null,
     };
+  // The first lift anchors a repeating 2 / 2 / 3 day spacing, including across
+  // Sunday, daylight saving changes, and the initial calendar horizon.
+  const threeStart = threeDayStart(state, date);
+  if (threeStart) {
+    const slot = distance(date, threeStart) % 7;
+    const lift = slot === 0 ? "a" : slot === 2 ? "b" : slot === 4 ? "c" : null;
+    if (lift) return {
+      activity: `strength-${lift}` as const,
+      title: `Full body ${lift.toUpperCase()}`,
+      minutes: 45,
+      class: null,
+    };
+    return { activity: "recovery" as const, title: "Recovery day", minutes: 0, class: null };
+  }
   const alternating = alternatingChoice(state, date);
   if (alternating) {
     const offset = distance(date, alternating.anchor);

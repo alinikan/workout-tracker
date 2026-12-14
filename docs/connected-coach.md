@@ -6,7 +6,8 @@ There is no separate Momentum screen or parallel attendance counter.
 ## Use It
 
 1. Open **Coach → Training & Muay Thai → Change training schedule**.
-2. Choose **Home gym only**, **Home gym every other day**, **One Muay Thai trial**, or **Weekly Muay Thai classes**.
+2. Choose **Home gym · 2 days a week**, [**Home gym · 3 days a week**](three-day.md),
+   **Home gym every other day**, **One Muay Thai trial**, or **Weekly Muay Thai classes**.
 3. For a class, enter a confirmed date and optional time. Duration is the timetable slot, not
    continuous hard exercise and not an estimate of calories burned. Choose the class level.
 4. For recurring classes, select one or two non-consecutive weekdays. Confirm the timetable with
@@ -14,7 +15,7 @@ There is no separate Momentum screen or parallel attendance counter.
 5. Review **Next 7 days** and **Save schedule**. Cancel leaves everything unchanged.
 6. Follow **Today** (or **Gym**) and complete actual sets. Mark a class only after attending.
    Coach's lift/class counts and Progress derive from those same dated records.
-7. To cancel future classes, save **Home gym only**. To move a trial, save a new future date.
+7. To remove future classes from the planner, save a home schedule. To move a trial, save a new future date.
    Recorded activity remains historical even if the new preview would otherwise replace it.
 
 To miss just one regular class, open that date in Today and **Skip Day**. Notes/skips can be saved
@@ -29,6 +30,7 @@ a new setup. Existing private home accounts are adopted automatically without a 
 ## Scheduling Rules
 
 - Twice-weekly home rhythm: A, easy walk, rest, B, easy walk, rest, easy walk.
+- Three-day home rhythm: A, rest, B, rest, C, rest, rest. See the [separate block guide](three-day.md).
 - A class replaces home work that day. The day before and after stay light/restful.
 - The twice-weekly planner fits **at most two** home lifts into a seven-day program cycle, preferring the
   familiar A/B anchors. It leaves at least three calendar days between lifts within that cycle

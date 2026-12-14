@@ -129,7 +129,7 @@ export async function runNutritionChecks({
       await coach
         .getByRole("button", { name: "Today's portions", exact: true })
         .click();
-      await expect(page.locator(".mp-personal-target")).toContainText(
+      await expect(page.locator(".fuel-target")).toContainText(
         "1,950 kcal",
       );
       const breakfastCard = page.getByRole("article", {
@@ -208,7 +208,7 @@ export async function runNutritionChecks({
         path: `outputs/ui-check/nutrition-${name}-${colorScheme}.png`,
       });
       await navigate(page, "Diet");
-      await expect(page.locator(".mp-personal-target")).toContainText(
+      await expect(page.locator(".fuel-target")).toContainText(
         "1,950 kcal",
       );
       await expect(

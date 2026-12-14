@@ -6,8 +6,8 @@
 
 // Bump CACHE_NAME and APP_VERSION whenever deploy behavior changes. A new cache name makes old
 // assets easy to delete during activate.
-const CACHE_NAME = "recomp-gym-console-v68";
-const APP_VERSION = "2026-11-21-alternating-home-v68";
+const CACHE_NAME = "recomp-gym-console-v69";
+const APP_VERSION = "2026-12-13-three-day-v69";
 const APP_FALLBACK_URL = "/";
 
 // Core assets are safe to precache because they are small and required for the installed shell.
@@ -17,6 +17,7 @@ const CORE_ASSETS = [
   "/icon-192.png",
   "/icon-512.png",
   "/icons/chevron-down.svg",
+  "/home-strength.jpg",
 ];
 
 self.addEventListener("install", (event) => {

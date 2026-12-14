@@ -611,6 +611,13 @@ export function prepBatch(
   };
 }
 
+// Some plates in a batch can be larger on training days. Sum the actual
+// calibrated ingredients, not today's serving multiplied by the container count.
+export function ingredientsForRecipe(batch: PrepBatch, recipeId: string) {
+  return aggregate(batch.servings.flatMap(({ serving }) =>
+    serving.recipe.id === recipeId ? serving.ingredients : []));
+}
+
 export function preparedBatchFor(
   state: MealPrepState,
   date: string,
