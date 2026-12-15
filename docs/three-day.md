@@ -40,7 +40,53 @@ lie down with legs raised if possible. Fainting during exercise warrants emergen
 [NHS knee guidance](https://www.nhs.uk/live-well/exercise/knee-exercises-for-runners/) ·
 [NHS fainting guidance](https://www.nhs.uk/symptoms/fainting/)
 
+## When time is tight
+
+Open **Today** on a scheduled A, B or C day, before recording work, skips
+or swaps. On normal readiness days, choose **Full gym** (the default, downstairs)
+or **Room only**. You can switch back until the first entry. The preview is
+local; logging a set, swap or skip saves the chosen session with that date.
+There is no extra workout tomorrow. Don't use a shorter session to override
+a recovery recommendation.
+
+For the 15-20 minute room version, march easily for two minutes, practice
+each movement, then do two working sets in order. Rest 60-90 seconds or
+more as needed. Keep breathing. Stop for pain or lightheadedness.
+
+| Movement | Working target | How to progress |
+| --- | --- | --- |
+| Shallow wall sit | 10-20 seconds | Add a few seconds within that range, not depth. Swap to seated, unloaded knee extensions (8-12 per side) if needed. |
+| Push-up | 5-12 | Start at a fixed counter if floor reps are too hard. Build reps before lowering the incline. |
+| Glute bridge | 10-15 | Pause at the top without arching. |
+| Dead bug | 6-8 per side | Reach farther only while keeping your back steady. |
+
+This is a backup, not a replacement for a week of loaded rows, presses
+and hinges. Keep your training-day meals; don't compensate by skipping food.
+The shorter workout earns a consistency win, not a full lift or extra volume.
+See [ACSM on home resistance training](https://acsm.org/resistance-training-guidelines-update-2026/)
+and the [small push-up study](https://pmc.ncbi.nlm.nih.gov/articles/PMC5812864/).
+The exact sequence and time estimate are app design choices.
+
+Tap a movement thumbnail for its video, instructions and **Show GIF**.
+The five room guides are original side-view diagrams, cached with the app.
+YouTube and remote gym GIFs need a connection. To regenerate the room assets
+locally, use Playwright Chromium and ImageMagick 7 with
+`node scripts/room-guides.mjs`. No conversion tools are required at runtime.
+
 ## What earns progress
+
+**Last 7 days** counts completed working sets (top row) and recorded meal
+slots (bottom row). Blank days cost nothing. A missed session ends the current
+run but keeps the best streak achievement. Skipped slots, warm-ups and
+automatic rest days earn no working sets. The meal total measures logging,
+not diet quality or a calorie deficit. Choose **Next up** in the Eat today tab
+to return to your first unlogged meal. No rewards depend on eating less.
+
+At the end of each four-week block, compare your weekly average weight, how
+your clothes fit, and your first working set at a matching load. If reps are
+improving and your weight trend is drifting down, there's no need to make the
+plan harsher. If nothing changes, review actual portions, drinks, and training
+attendance before changing the plan. [CDC: activity and weight](https://www.cdc.gov/healthy-weight-growth/physical-activity/).
 
 1. Log reps or seconds, actual pounds where relevant and how each working set felt.
    A completion tap records attendance, not an inferred performance.

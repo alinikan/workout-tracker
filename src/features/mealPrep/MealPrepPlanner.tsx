@@ -608,6 +608,7 @@ export function MealPrepPlanner({
     </div>
   );
 
+  const nextMeal = meals.find(meal => !mealLog.eaten[meal.slot]);
   return (
     <div className="meal-prep-planner">
       <header className="mp-heading">
@@ -737,6 +738,14 @@ export function MealPrepPlanner({
             use portions promptly frozen while safe; otherwise discard.
           </p>
         )}
+        {!legacyDate && date === today && <div className="meal-shortcut" aria-live="polite">
+          {nextMeal ? <button type="button" onClick={event => {
+            const article = event.currentTarget.closest(".mp-panel")?.querySelector<HTMLElement>("[data-next-meal]");
+            article?.focus({ preventScroll: true });
+            article?.scrollIntoView({ block: "start" });
+          }}>Next up: {nextMeal.label}<ArrowRight aria-hidden="true" /></button>
+            : <strong>All four meals logged. Nice work today.</strong>}
+        </div>}
         {meals.map(
           ({
             slot,
@@ -750,7 +759,7 @@ export function MealPrepPlanner({
             approximate,
           }) =>
             legacy ? (
-              <div className="mp-legacy" key={slot}>
+              <div className="mp-legacy" key={slot} data-next-meal={nextMeal?.slot === slot || undefined} tabIndex={-1}>
                 {renderLegacyMeal?.(slot) ?? (
                   <p className="mp-notice">
                     <Info aria-hidden="true" />
@@ -762,6 +771,8 @@ export function MealPrepPlanner({
             ) : (
               <article
                 className={`mp-meal${mealLog.eaten[slot] ? " is-eaten" : ""}`}
+                data-next-meal={nextMeal?.slot === slot || undefined}
+                tabIndex={-1}
                 key={slot}
                 aria-label={label}
               >

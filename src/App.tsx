@@ -40,7 +40,7 @@ import { savePresentation, undoUnchangedFields } from "./lib/presentationState";
 import { initialProgram, isCalendarDate, normalizeProgram, restartedProgram, resolveResetConflict, type ProgramState } from "./lib/programLifecycle";
 import { useMomentum } from "./features/momentum/useMomentum";
 import CoachPlan from "./features/coaching/CoachPlan";
-import { BlockProgress, WeekRail } from "./features/coaching/BlockProgress";
+import { BlockProgress, WeekRail, WeeklyWins } from "./features/coaching/BlockProgress";
 import { alternatingChoice, emptyCoaching, normalizeCoaching, coachActivity, coachTargets, classFuel, homeProjectionStart, threeDayStart, walkingMinutes, type CoachSchedule } from "./features/coaching/plan";
 import { fullBodySession, strengthSets, strengthStage, homeFuel, phases, focus, repChange, type StrengthStage, type FullBodyDay } from "./features/coaching/threeDay";
 import { alternatingSets, alternatingStageFor, alternatingStages, alternatingTargets, isAlternatingStage, type AlternatingStage } from "./features/coaching/alternating";
@@ -828,6 +828,7 @@ function skipReasonLabel(reason: SkipReason) {
 const exerciseMap: Record<string, Exercise> = {
   "warmup-treadmill-walk": {
     id: "warmup-treadmill-walk",
+    youtubeId: "2m7WxCkS4zc",
     name: "Treadmill Easy Walk",
     shortName: "Easy walk",
     family: "warmup",
@@ -3857,6 +3858,41 @@ function exerciseIntroductionWeek(planDay: PlanDay, exerciseId: string) {
   return 1;
 }
 
+// A short substitution, never an extra lift. Reuse the catalogue IDs for media
+// and logging, but don't give this session a stage or a progression credit.
+const roomSession: SessionTemplate = {
+  title: "Room strength", type: "strength", code: "ROOM", accent: "strength-b", time: "15-20 min",
+  summary: "March easily for 2 minutes. Rehearse each move before its working sets. Leave about two good reps. Rest 60-90 seconds, longer if needed.",
+  exerciseIds: ["wall-sit", "push-up", "glute-bridge", "dead-bug"], tasks: [],
+  connected: { kind: "home", sets: 2, targets: {
+    "wall-sit": "10-20 sec, shallow and pain-free",
+    "seated-quad-extension": "8-12 controlled reps per leg",
+    "push-up": "5-12 clean reps",
+    "glute-bridge": "10-15 reps, pause at the top",
+    "dead-bug": "6-8 slow reps per side",
+  } },
+};
+
+function canChooseRoom(day: PlanDay, log: DayLog, today: string) {
+  return day.iso === today && Boolean(day.session.connected?.strengthStage)
+    && !log.sessionSnapshot && !log.completed && !log.daySkipReason && readinessStatusFor(log.readiness) === "green"
+    && !Object.keys(log.exercises).length && !Object.keys(log.skips).length && !Object.keys(log.swaps).length;
+}
+
+function roomExercise(move: Exercise): Exercise {
+  return { ...move, trainingLocation: "upstairs", locationNote: "Stay in your room for the entire session.",
+    swapIds: move.id === "wall-sit" ? ["seated-quad-extension"] : [],
+    ...(move.id === "push-up" ? { equipment: "Floor or fixed counter",
+      cues: ["Use the floor if you can keep a straight line. Otherwise start with hands on a stable, fixed counter.",
+        "Brace from shoulders to heels. Lower your chest with elbows angled slightly back.",
+        "Press back up without sagging. Stop before your next rep would lose shape."],
+      progression: "Build to 12 clean reps per set before trying a slightly lower, stable surface." } : {}),
+    ...(move.id === "glute-bridge" ? { progression: "Build to 15 clean reps, then hold the top for two seconds. Stay unweighted.",
+      resources: move.resources.filter(link => !/barbell|fitness ball/i.test(link.label)) } : {}),
+    ...(move.id === "seated-quad-extension" ? { equipment: "Sturdy chair", progression: "Add a short pause at the top. Keep this unweighted." } : {}),
+  };
+}
+
 function scheduledExercisesForDay(planDay: PlanDay, log?: DayLog) {
   const readiness = log ? readinessStatusFor(log.readiness) : "green";
 
@@ -3866,6 +3902,7 @@ function scheduledExercisesForDay(planDay: PlanDay, log?: DayLog) {
     );
   }
 
+  if (planDay.session.code === "ROOM") return planDay.session.exerciseIds.map(id => roomExercise(exerciseMap[id]));
   const week = coachingWeek(planDay);
   return planDay.session.exerciseIds
     .flatMap((id) => (exerciseMap[id] ? [exerciseMap[id]] : []))
@@ -4211,6 +4248,7 @@ function sessionTimeForDay(planDay: PlanDay, log?: DayLog) {
 }
 
 function sessionTimeDetailForDay(planDay: PlanDay, log?: DayLog) {
+  if (planDay.session.code === "ROOM") return planDay.session.summary;
   const estimate = sessionTimeEstimateForDay(planDay, log);
   if (!estimate.count) return "Includes optional easy walking, weekly review, and meal prep if you choose them.";
   return "Includes warm-up, working sets, rest between sets, setup, transitions, cardio, and core work.";
@@ -5264,6 +5302,7 @@ function targetForExercise(planDay: PlanDay, exercise: Exercise) {
 }
 
 function progressionForExercise(planDay: PlanDay, exercise: Exercise) {
+  if (planDay.session.code === "ROOM") return exercise.progression;
   const week = coachingWeek(planDay);
   if (planDay.session.connected?.strengthStage) {
     if (exercise.id === "glute-bridge") return "Build to 15 controlled reps, then pause a little longer at the top. Keep this one bodyweight only.";
@@ -5331,7 +5370,8 @@ function activeExerciseFor(originalExercise: Exercise, log: DayLog) {
   }
   const selectedSwapId = log.swaps?.[originalExercise.id];
   if (!selectedSwapId || !originalExercise.swapIds?.includes(selectedSwapId)) return originalExercise;
-  return exerciseMap[selectedSwapId] ?? originalExercise;
+  const replacement = exerciseMap[selectedSwapId] ?? originalExercise;
+  return log.sessionSnapshot?.code === "ROOM" ? roomExercise(replacement) : replacement;
 }
 
 function swapOptionsFor(exercise: Exercise) {
@@ -5958,7 +5998,7 @@ function importCoachHistory(store: TrackerStore, data: MomentumData, today: stri
 }
 
 function qualifiesForTrainingCredit(planDay: PlanDay, log: DayLog) {
-  return planDay.session.type === "strength" &&
+  return planDay.session.type === "strength" && planDay.session.code !== "ROOM" &&
     readinessStatusFor(log.readiness) !== "red" && isPlanDayComplete(planDay, log);
 }
 
@@ -5971,7 +6011,7 @@ function progressive(session: SessionTemplate) {
 function blockSummary(days: PlanDay[], logs: Record<string, DayLog>, start: string, today: string) {
   const week = Math.floor(Math.max(0, diffDays(start, today)) / 7);
   const weekStart = addDays(start, week * 7);
-  const lifts = days.filter(d => d.iso >= start && d.session.connected?.strengthStage);
+  const lifts = days.filter(d => d.iso >= start && (d.session.connected?.strengthStage || d.session.code === "ROOM"));
   const thisWeek = lifts.filter(d => d.iso >= weekStart && d.iso < addDays(weekStart, 7));
   const history = lifts.filter(d => d.iso <= today && logs[d.iso]);
   const completed = history.filter(d => qualifiesForTrainingCredit(d, normalizeDayLog(logs[d.iso])));
@@ -5994,8 +6034,40 @@ function blockSummary(days: PlanDay[], logs: Record<string, DayLog>, start: stri
       return Number.isFinite(weight) && weight > 0 && Number.isInteger(reps) && reps > 0 ? [{ weight, reps }] : [];
     })),
   }));
-  return { week: week + 1, completed: completed.length, qualified: count, scheduled: thisWeek.length,
+  const roomWins = thisWeek.filter(d => d.iso <= today && d.session.code === "ROOM" &&
+    readinessStatusFor(normalizeDayLog(logs[d.iso]).readiness) !== "red" && isPlanDayComplete(d, normalizeDayLog(logs[d.iso]))).length;
+  return { week: week + 1, completed: completed.length, qualified: count, scheduled: thisWeek.length, roomWins,
     weekly: completed.filter(d => d.iso >= weekStart).length, comparisons };
+}
+
+// Count performed working sets, not "complete" days (which include automatic
+// rest days). Ignore hidden alternatives after a swap, drafts and future dates.
+function weeklyWins(days: PlanDay[], store: TrackerStore, today: string) {
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = addDays(today, index - 6);
+    const day = days.find(d => d.iso === date);
+    const log = normalizeDayLog(store.days[date]);
+    const sets = day?.session.type === "strength" ? scheduledExercisesForDay(day, log).reduce((total, original) => {
+      const move = activeExerciseFor(original, log);
+      if (["warmup", "cardio"].includes(move.family)) return total;
+      return total + completedRows(log.exercises[move.id] ?? []);
+    }, 0) : 0;
+    const meals = day ? dietMealSlots.filter(slot => store.dietDays[date]?.meals?.[slot.id]).length : 0;
+    return { date, sets, meals };
+  });
+}
+
+// Rest protects a run but never earns a training day. Keep the best run for
+// the achievement so a missed session doesn't take a past win away.
+function trainingStreak(days: PlanDay[], completed: Set<string>, today: string) {
+  let current = 0, best = 0;
+  for (const day of days) {
+    if (day.iso > today) break;
+    if (isRestDay(day)) continue;
+    if (completed.has(day.iso)) best = Math.max(best, ++current);
+    else if (day.iso < today) current = 0;
+  }
+  return { current, best };
 }
 
 function qualifiesForStage(day: PlanDay, log: DayLog) {
@@ -6017,7 +6089,7 @@ function fuelForProjectedDay(day: PlanDay, saved: DayLog | undefined, privateAct
   const log = normalizeDayLog(saved);
   const session = log.sessionSnapshot ?? day.session;
   const strengthOrClass = session.type === "strength" || ["trial", "class"].includes(session.connected?.kind ?? "");
-  const alternating = progressive(session);
+  const alternating = progressive(session) || session.code === "ROOM";
   const actual = strengthOrClass && Object.entries(log.exercises).some(([id, sets]) =>
     (!alternating || Boolean(exerciseMap[id] && !["warmup", "cardio"].includes(exerciseMap[id].family))) && sets.some(set => set.done));
   const skipped = Boolean(log.daySkipReason || (alternating && (readinessStatusFor(log.readiness) === "red" ||
@@ -6082,7 +6154,7 @@ function trainingProgressFor(planDays: PlanDay[], store: TrackerStore, through: 
 function milestoneSessionQuota(planDays: PlanDay[]) {
   // A future alternating switch must not rescore a legacy program. The new
   // cadence has its own earned stages, separate from long-term milestones.
-  return planDays.some(day => day.session.connected?.kind === "home" && !progressive(day.session))
+  return planDays.some(day => day.session.connected?.kind === "home" && day.session.code !== "ROOM" && !progressive(day.session))
     ? 2 : STRENGTH_SESSIONS_PER_WEEK;
 }
 
@@ -6241,6 +6313,7 @@ function locationGuideForExercise(exercise: Exercise) {
 }
 
 function locationFlowNoteForDay(planDay: PlanDay) {
+  if (planDay.session.code === "ROOM") return "Stay upstairs. Stop for pain or dizziness. Resume your usual schedule on the next training day.";
   if (planDay.session.connected?.kind === "trial") return "Your one confirmed visit is at Titan. It replaces today's home workout; do not add lifting or a hard finisher.";
   if (planDay.session.connected?.kind === "class") return "Your class is at Titan. Follow the coach and take breaks. This replaces today's home training; no catch-up lift or hard finisher is needed.";
   if (planDay.session.connected?.kind === "home") return "Do the comfortable bodyweight quad practice and quad sets upstairs first. Then head downstairs for easy walking, lighter machine practice sets and equipment work. Finish the floor exercises downstairs or upstairs, with no need to return for equipment.";
@@ -6378,6 +6451,11 @@ function smartLoadSuggestion(
   }
   const previous = attempts[0];
   if (!previous) {
+    if (selectedDay.session.connected?.strengthStage && readiness === "green" && repRange) return {
+      label: "Find your working weight",
+      detail: `Use light practice to choose a load for ${target} with about two good reps left. Log the actual reps and feel. If you can't reach the low end cleanly, go lighter.`,
+      tone: "start",
+    };
     return {
       label: "Start conservative",
       detail: `Choose pounds you can control for ${setCount} sets of ${target}. Log completed reps and set feel. New exercises and Mi6 swaps build their own history; do not copy another machine's load.`,
@@ -6620,7 +6698,7 @@ function isRestDay(planDay: PlanDay) {
 
 /** Future dated classes and alternating lifts may be planned, not attended early. */
 function completionIsFuture(planDay: PlanDay, today: string) {
-  return planDay.iso > today && (progressive(planDay.session) || ["trial", "class"].includes(planDay.session.connected?.kind ?? ""));
+  return planDay.iso > today && (progressive(planDay.session) || planDay.session.code === "ROOM" || ["trial", "class"].includes(planDay.session.connected?.kind ?? ""));
 }
 
 function allowsDayEdit(planDay: PlanDay | undefined, log: DayLog, today: string) {
@@ -6788,6 +6866,14 @@ function nextUnfinishedMoveIndex(
   return currentIndex;
 }
 
+// These first-party guides also cover rehearsals that share a movement.
+const localGuides: Record<string, string> = {
+  "warmup-ramp-home-wall-sit": "wall-sit", "warmup-ramp-home-seated-quad": "seated-quad-extension",
+  "seated-knee-extension-warmup": "seated-quad-extension",
+  "seated-quad-extension": "seated-quad-extension", "wall-sit": "wall-sit",
+  "push-up": "push-up", "glute-bridge": "glute-bridge", "dead-bug": "dead-bug",
+};
+
 function ExerciseMedia({
   exercise,
   variant,
@@ -6805,7 +6891,8 @@ function ExerciseMedia({
     setGifFailed(false);
     setVideoPlaying(false);
   }, [exercise.id, exercise.youtubeId, exercise.motionDemo?.workoutXId]);
-  const demo = exercise.motionDemo;
+  const guide = localGuides[exercise.id];
+  const demo = guide ? { label: "Side view", match: "illustrated", workoutXId: "" } : exercise.motionDemo;
   const canShowGif = Boolean(demo && !gifFailed);
   const isShowingGif = Boolean(canShowGif && showGif);
   // A missing video is not a media frame. GIF-only exercises start with just
@@ -6825,7 +6912,7 @@ function ExerciseMedia({
         <div className={className}>
           <img
             className="exercise-gif"
-            src={workoutXGifUrl(demo.workoutXId)}
+            src={guide ? `/guides/${guide}.gif` : workoutXGifUrl(demo.workoutXId)}
             alt={`${exercise.name}: ${demo.label} animated demonstration`}
             loading={variant === "gym" ? "eager" : "lazy"}
             decoding="async"
@@ -6848,8 +6935,12 @@ function ExerciseMedia({
             <button className="video-poster" type="button"
               aria-label={`Play ${exercise.name} video here`}
               onClick={() => setVideoPlaying(true)}>
-              <img src={`https://i.ytimg.com/vi/${exercise.youtubeId}/hqdefault.jpg`}
-                alt="" loading="lazy" decoding="async" />
+              <img key={exercise.youtubeId} src={`https://i.ytimg.com/vi/${exercise.youtubeId}/hqdefault.jpg`}
+                onError={event => {
+                  const img = event.currentTarget;
+                  if (guide && !img.src.endsWith("/guides/" + guide + ".png")) img.src = "/guides/" + guide + ".png";
+                  else img.hidden = true;
+                }} alt="" loading="lazy" decoding="async" />
               <span className="video-play-icon"><Icon name="play" size={28} /></span>
             </button>
           )}
@@ -6867,7 +6958,7 @@ function ExerciseMedia({
             <Icon name={isShowingGif ? "video" : "activity"} size={14} />
             {isShowingGif ? (exercise.youtubeId ? "Show YouTube" : "Hide GIF") : "Show GIF"}
           </button>
-          <span>{demo.match === "exact" ? "Exact demo" : "Reference demo"}</span>
+          <span>{guide ? "Form guide" : demo.match === "exact" ? "Exact demo" : "Reference demo"}</span>
         </div>
       )}
     </div>
@@ -6956,7 +7047,7 @@ function runViewTransition(update: () => void) {
 // The test suite uses the same calculations as the interface, exercising complete
 // 26-week plans and saved progress without duplicating the coaching logic.
 export {
-  buildPlanDays, emptyStore, normalizeDayLog, normalizeStore, completePlanDay,
+  buildPlanDays, emptyStore, normalizeDayLog, normalizeStore, completePlanDay, roomSession, canChooseRoom, weeklyWins, trainingStreak,
   connectedPlanDays, coachPlanDays, importCoachHistory, isRestDay, allowsDayEdit, sharedFoodEvidence,
   withTrainingWeek, earnedTrainingWeekForDay, scheduledExercisesForDay,
   recommendedSets, targetForExercise, dayStatusForDay, firstUnfinishedMoveIndex,
@@ -7067,8 +7158,18 @@ export default function Home() {
     [store, migrationReady, momentum.data, calendarDate]);
   const preCoachDays = useMemo(() => connectedPlanDays(basePlanDays, momentum.access === "allowed" ? momentum.data : null, migratedStore.days, calendarDate),
     [basePlanDays, momentum.data, momentum.access, migratedStore.days, calendarDate]);
-  const planDays = useMemo(() => coachPlanDays(preCoachDays, migratedStore.coaching, migratedStore.days, calendarDate),
+  const scheduledDays = useMemo(() => coachPlanDays(preCoachDays, migratedStore.coaching, migratedStore.days, calendarDate),
     [preCoachDays, migratedStore.coaching, migratedStore.days, calendarDate]);
+  // Preview on this device until the first entry. Don't freeze an untouched
+  // schedule or carry the choice across a reset, midnight or account switch.
+  const [roomPreview, setRoomPreview] = useState("");
+  const roomKey = [session?.user.id, store.program.resetId, calendarDate].join(":");
+  const scheduledToday = scheduledDays.find(day => day.iso === calendarDate);
+  const roomAvailable = scheduledToday && canChooseRoom(scheduledToday, normalizeDayLog(migratedStore.days[calendarDate]), calendarDate);
+  const previewRoom = roomAvailable && roomPreview === roomKey;
+  const planDays = useMemo(() => previewRoom ? scheduledDays.map(day =>
+    day.iso === calendarDate ? { ...day, session: roomSession } : day) : scheduledDays,
+    [scheduledDays, previewRoom, calendarDate]);
   useEffect(() => {
     if (migrationReady && momentum.data) setStore(current => importCoachHistory(current, momentum.data!, calendarDate));
   }, [migrationReady, momentum.data, calendarDate]);
@@ -7550,7 +7651,7 @@ export default function Home() {
   const selectedSessionTimeDetail = sessionTimeDetailForDay(selectedCoachDay, selectedLog);
   const selectedSessionSummary = sessionSummaryForDay(selectedCoachDay);
   const selectedLocationNote = locationFlowNoteForDay(selectedCoachDay);
-  const selectedDietType = progressive(selectedDietDay.session) && !fuelForProjectedDay(selectedDietDay, store.days[selectedDietDay.iso]) ? "recovery" : dietDayTypeForPlanDay(selectedDietDay);
+  const selectedDietType = (progressive(selectedDietDay.session) || selectedDietDay.session.code === "ROOM") && !fuelForProjectedDay(selectedDietDay, store.days[selectedDietDay.iso]) ? "recovery" : dietDayTypeForPlanDay(selectedDietDay);
   const proteinReference = useMemo(() => proteinReferenceFromMetrics(planDays, store.metrics, gymDay.index),
     [planDays, store.metrics, gymDay.index]);
   // Archived private logs remain food evidence during migration; the shared
@@ -7625,7 +7726,7 @@ export default function Home() {
     store.settings,
     proteinReference.weight,
   );
-  const gymDietType = progressive(gymDay.session) && !fuelForProjectedDay(gymDay, store.days[gymDay.iso]) ? "recovery" : dietDayTypeForPlanDay(gymDay);
+  const gymDietType = (progressive(gymDay.session) || gymDay.session.code === "ROOM") && !fuelForProjectedDay(gymDay, store.days[gymDay.iso]) ? "recovery" : dietDayTypeForPlanDay(gymDay);
   const gymDietTarget = personalizedDietTarget(
     gymDietType,
     store.settings,
@@ -7815,7 +7916,7 @@ export default function Home() {
     );
     const completedDates = new Set(
       planDays
-        .filter((day) => isPlanDayComplete(coachedPlanDayFor(day), normalizeDayLog(store.days[day.iso])))
+        .filter((day) => day.iso <= calendarDate && !isRestDay(day) && isPlanDayComplete(coachedPlanDayFor(day), normalizeDayLog(store.days[day.iso])))
         .map((day) => day.iso),
     );
 
@@ -7893,17 +7994,11 @@ export default function Home() {
     const monthAdherence90 = Array.from({ length: Math.floor((gymDay.index + 1) / 28) }, (_item, monthIndex) => {
       const startIndex = monthIndex * 28;
       const endIndex = startIndex + 27;
-      const days = planDays.slice(startIndex, endIndex + 1);
+      const days = planDays.slice(startIndex, endIndex + 1).filter(day => !isRestDay(day));
       const completed = days.filter((day) => completedDates.has(day.iso)).length;
       return days.length > 0 && completed / days.length >= 0.9;
     }).some(Boolean);
-    let streak = 0;
-    // An unfinished today does not break the streak earned through yesterday.
-    const streakEndIndex = completedDates.has(gymDay.iso) ? gymDay.index : gymDay.index - 1;
-    for (let index = streakEndIndex; index >= 0; index -= 1) {
-      if (completedDates.has(planDays[index].iso)) streak += 1;
-      else break;
-    }
+    const { current: streak, best: bestStreak } = trainingStreak(planDays, completedDates, calendarDate);
 
     return {
       completedDays,
@@ -7921,20 +8016,33 @@ export default function Home() {
       firstThirtyCardio,
       monthAdherence90,
       streak,
+      bestStreak,
       percent: trainingProgress.percent,
     };
-  }, [coachedPlanDayFor, gymDay.index, planDays, store.days, store.dietDays, store.metrics, trainingProgress.percent, trainingProgress.credits]);
+  }, [calendarDate, coachedPlanDayFor, gymDay.index, planDays, store.days, store.dietDays, store.metrics, trainingProgress.percent, trainingProgress.credits]);
 
+  const wins = useMemo(() => weeklyWins(coachedPlanDays, store, calendarDate), [coachedPlanDays, store.days, store.dietDays, calendarDate]);
   const achievements = [
     {
       label: "First gym day",
-      earned: stats.completedDays >= 1,
-      detail: "Complete any plan day.",
+      earned: stats.strengthSessions >= 1,
+      detail: "Complete a full strength session.",
     },
     {
-      label: "Three-day chain",
-      earned: stats.streak >= 3,
-      detail: "Complete 3 days in a row.",
+      label: "Meals in rhythm",
+      earned: stats.completedDietDays >= 3,
+      detail: "Log all four meals on three days. They don't have to be consecutive.",
+    },
+    {
+      label: "Made room for training",
+      earned: coachedPlanDays.some(day => day.session.code === "ROOM" && day.iso <= calendarDate &&
+        store.days[day.iso]?.completed && readinessStatusFor(normalizeDayLog(store.days[day.iso]).readiness) !== "red"),
+      detail: "Finish a room workout on a busy day.",
+    },
+    {
+      label: "Three in a row",
+      earned: stats.bestStreak >= 3,
+      detail: "Finish three scheduled sessions in a row. Rest days keep your streak intact.",
     },
     {
       label: "Strength rhythm",
@@ -7984,7 +8092,7 @@ export default function Home() {
     {
       label: "90% month adherence",
       earned: stats.monthAdherence90,
-      detail: "Complete at least 90% of one month.",
+      detail: "Finish at least 90% of scheduled sessions in a four-week block.",
     },
     {
       label: "Three months trained",
@@ -8045,6 +8153,11 @@ export default function Home() {
     const planDay = planDays.find(day => day.iso === date);
     const safeUpdate = (log: DayLog) => {
       const next = updater(log);
+      if (planDay?.session.code === "ROOM" && !log.sessionSnapshot && scheduledToday && date === calendarDate) {
+        if (!canChooseRoom(scheduledToday, log, calendarDate)) return log;
+        if (next.completed || next.daySkipReason || Object.keys(next.exercises).length || Object.keys(next.skips).length || Object.keys(next.swaps).length)
+          return { ...next, sessionSnapshot: roomSession };
+      }
       return allowsDayEdit(planDay, next, calendarDate) ? next : log;
     };
     if (undoLabel) {
@@ -8610,7 +8723,7 @@ export default function Home() {
         suggestion,
         loadGuidance,
         beginnerTeaching: beginnerTeachingForExercise(planDay, activeExercise, suggestion.label),
-        swaps: swapOptionsFor(originalExercise),
+        swaps: swapOptionsFor(originalExercise).map(move => planDay.session.code === "ROOM" ? roomExercise(move) : move),
         isSwapped: isSwappedExercise(originalExercise, dayLog),
       };
     });
@@ -8997,7 +9110,7 @@ export default function Home() {
       toggleDietMeal(slot);
     };
     return <MealPrepPlanner state={store.mealPrep} date={date} today={calendarDate}
-      sessionGuidance={prepContextForDate(date).training ? classFuel(store.coaching, date) ?? (selectedDietDay.session.connected?.strengthStage ? homeFuel : null) : null}
+      sessionGuidance={prepContextForDate(date).training ? classFuel(store.coaching, date) ?? (selectedDietDay.session.connected?.strengthStage || selectedDietDay.session.code === "ROOM" ? homeFuel : null) : null}
       contextForDate={prepContextForDate} onChange={updateMealPrep}
       mealLog={{ eaten: log.eaten, overrides, portions: log.portions }}
       onToggleMeal={toggle} history={date < store.mealPrep.startedOn}
@@ -9072,6 +9185,7 @@ export default function Home() {
             </button>
           </div>
         </section>
+        <WeeklyWins days={wins} />
         {block && <BlockProgress summary={block} />}
         <CoachPlan key={`${session?.user.id ?? "guest"}:${store.program.resetId}`} state={store.coaching} start={store.program.startedOn} today={calendarDate}
           disabled={!isHydrated || !authResolved || Boolean(session && (!ownerProgramReady || (!store.coaching.legacyImported && ["checking", "unavailable"].includes(momentum.access))))}
@@ -10200,17 +10314,17 @@ export default function Home() {
             {!["trial", "class"].includes(gymDay.session.connected?.kind ?? "") && <details className="gym-session-guidance">
               <summary>
                 <span>Session guidance</span>
-                <strong>{gymReadinessCopy.label} · {gymDay.session.connected?.strengthStage ? "Full body" : gymDay.session.connected?.kind === "home" ? "Comfortable effort" : gymPhase.rir}</strong>
+                <strong>{gymReadinessCopy.label} · {gymDay.session.code === "ROOM" ? "Room strength" : gymDay.session.connected?.strengthStage ? "Full body" : gymDay.session.connected?.kind === "home" ? "Comfortable effort" : gymPhase.rir}</strong>
               </summary>
               <div className={`gym-coach-strip readiness-${gymReadinessStatus}`}>
                 <div>
                   <span>Today</span>
-                  <strong>{gymDay.session.connected?.strengthStage ? phases[gymDay.session.connected.strengthStage].name : gymDay.session.connected?.alternatingStage ? alternatingStages[gymDay.session.connected.alternatingStage].label : gymDay.session.connected?.kind === "home" ? "Home A/B" : gymPhase.title}</strong>
+                  <strong>{gymDay.session.code === "ROOM" ? "Room strength" : gymDay.session.connected?.strengthStage ? phases[gymDay.session.connected.strengthStage].name : gymDay.session.connected?.alternatingStage ? alternatingStages[gymDay.session.connected.alternatingStage].label : gymDay.session.connected?.kind === "home" ? "Home A/B" : gymPhase.title}</strong>
                   <small>{block && gymDay.session.connected?.strengthStage ? `Full body · Week ${block.week}` : `Training Week ${gymTrainingWeek}`} · {gymDay.session.connected?.kind === "home" ? gymSessionTime : `${gymPhase.timeCap} · ${gymSessionTime}`}</small>
                 </div>
                 <div>
                   <span>Working effort</span>
-                  <strong>{gymDay.session.connected?.strengthStage ? gymReadinessStatus === "green" ? "About 2 clean reps left" : "Easy effort" : gymDay.session.connected?.kind === "home" ? "3–4 clean reps available" : gymPhase.rir}</strong>
+                  <strong>{gymDay.session.code === "ROOM" || gymDay.session.connected?.strengthStage ? gymReadinessStatus === "green" ? "About 2 clean reps left" : "Easy effort" : gymDay.session.connected?.kind === "home" ? "3–4 clean reps available" : gymPhase.rir}</strong>
                   <small>{gymDay.session.connected?.kind === "home" ? "Keep warm-ups easy and stop before form breaks. Never hold your breath." : rirExplanationForWeek(gymTrainingWeek)}</small>
                 </div>
                 <div>
@@ -10515,12 +10629,12 @@ export default function Home() {
 
       <div className="layout-grid">
         <section className={`workout-panel today-command-panel ${selectedDay.session.accent}`} aria-labelledby="today-heading">
-          <div className={`today-command-header${selectedDay.session.connected?.strengthStage ? " full-body-heading" : ""}`}>
+          <div className={`today-command-header${selectedDay.session.code === "ROOM" || selectedDay.session.connected?.strengthStage ? " full-body-heading" : ""}`}>
             <div>
               <p className="eyebrow">{selectedDay.session.connected?.strengthStage ? focus[selectedDay.session.accent as FullBodyDay] : sessionTypeLabels[selectedDay.session.type]}</p>
               <h2 id="today-heading">{selectedDay.session.title}</h2>
               <p className="today-command-date">
-                {selectedDay.session.connected?.strengthStage ? selectedSessionTime : `${formatDate(selectedDay.iso)} · Training Week ${selectedTrainingWeek}`}
+                {selectedDay.session.code === "ROOM" || selectedDay.session.connected?.strengthStage ? selectedSessionTime : `${formatDate(selectedDay.iso)} · Training Week ${selectedTrainingWeek}`}
               </p>
               <p className="today-session-count">{isRestDay(selectedCoachDay) ? "Rest is planned. No tasks or completion check needed." : workoutMoveRows.length
                 ? `${completedMoveCount} of ${workoutMoveRows.length} movements complete`
@@ -10529,10 +10643,18 @@ export default function Home() {
                 max={workoutMoveRows.length || selectedDay.session.tasks.length || 1}
                 value={workoutMoveRows.length ? completedMoveCount : completedTaskCount} />}
               {selectedDay.iso !== currentProgramDate && <button className="back-to-today" type="button" onClick={goToCurrentProgramDay}>Back to Today</button>}
-              {(!selectedDay.session.connected?.strengthStage || selectedDayStatus !== "incomplete") && <span className={`day-status-chip ${selectedDayStatus}`}>
+              {((!selectedDay.session.connected?.strengthStage && selectedDay.session.code !== "ROOM") || selectedDayStatus !== "incomplete") && <span className={`day-status-chip ${selectedDayStatus}`}>
                 {selectedDayStatusText}
               </span>}
             </div>
+            {roomAvailable && selectedDay.iso === calendarDate && <div role="group" aria-label="Today's session" className="session-choice">
+              <button type="button" aria-pressed={!previewRoom} onClick={() => { setRoomPreview(""); setExpandedTodayMoveId(null); }}>
+                <Dumbbell size={18} aria-hidden="true" />Full gym<small>{scheduledToday.session.time}</small>
+              </button>
+              <button type="button" aria-pressed={previewRoom} onClick={() => { setRoomPreview(roomKey); setExpandedTodayMoveId(null); }}>
+                <Activity size={18} aria-hidden="true" />Room only<small>{roomSession.time}</small>
+              </button>
+            </div>}
             <div className="today-actions">
               {nextOpenMove && (
                 <button
@@ -10540,7 +10662,7 @@ export default function Home() {
                   type="button"
                   onClick={focusNextTodayMove}
                 >
-                  <Icon name="activity" size={18} /> {selectedDay.session.connected?.strengthStage && !completedMoveCount ? "Start workout" : "Continue Today"}
+                  <Icon name="activity" size={18} /> {(selectedDay.session.code === "ROOM" || selectedDay.session.connected?.strengthStage) && !completedMoveCount ? "Start workout" : "Continue Today"}
                 </button>
               )}
               {selectedExercises.length > 0 && (
@@ -10573,12 +10695,19 @@ export default function Home() {
             </div>
           </div>
 
+          {selectedDay.session.code === "ROOM" && <div className="strength-cue" role="status">
+            <Activity size={19} aria-hidden="true" /><div>
+              <strong>{selectedDayComplete ? "Room session logged" : selectedReadinessStatus !== "green" ? selectedReadinessCopy.label : "Four moves, no weights"}</strong>
+              <p>{selectedDayComplete ? "Back to your regular schedule next time. No catch-up session needed." :
+                selectedReadinessStatus !== "green" ? selectedReadinessCopy.detail : roomSession.summary}</p>
+              <p>Counts toward consistency, not full lifts.{previewRoom && " Your first entry locks today's choice."}</p>
+            </div></div>}
           {selectedDay.session.connected?.strengthStage && <div className="strength-cue">
             <Dumbbell size={19} aria-hidden="true" /><div>
             <strong>{selectedReadinessStatus === "green" ? phases[selectedDay.session.connected.strengthStage].name : selectedReadinessCopy.label}</strong>
             <p>{selectedReadinessStatus !== "green" ? selectedReadinessCopy.detail : selectedDayComplete
               ? qualifiesForStage(selectedCoachDay, selectedLog) ? "This session counts toward your next training stage." : "Session recorded. No extra sets needed. Check reps, pounds and feel to track progression."
-              : "Last reps should feel challenging, with about two good reps left. Log reps and effort. Keep warm-ups easy."}</p>
+              : "Keep warm-ups easy. For 8-12 reps, finish with about two good reps left. If 12 feels effortless, log Too easy to build toward a heavier load. If 8 is shaky, go lighter."}</p>
             </div></div>}
           {isRestDay(selectedCoachDay) && threeDayStart(store.coaching, selectedDay.iso) && <div className="strength-cue"><Activity size={19} aria-hidden="true" /><div>
             <strong>Recovery, not a missed workout</strong>
@@ -10753,7 +10882,8 @@ export default function Home() {
                     target={move.target} location={move.location.label} done={move.doneCount} total={move.setCount}
                     expanded={expanded} complete={move.isComplete} skipped={move.isSkipped}
                     next={nextOpenMove?.originalExercise.id === move.originalExercise.id}
-                    thumbnail={move.activeExercise.youtubeId ? `https://i.ytimg.com/vi/${move.activeExercise.youtubeId}/mqdefault.jpg` : undefined}
+                    thumbnail={localGuides[move.activeExercise.id] ? `/guides/${localGuides[move.activeExercise.id]}.png` :
+                      move.activeExercise.youtubeId ? `https://i.ytimg.com/vi/${move.activeExercise.youtubeId}/mqdefault.jpg` : undefined}
                     disabled={completionIsFuture(selectedDay, calendarDate)}
                     original={move.isSwapped ? move.originalExercise.name : undefined} canSwap={move.swaps.length > 0}
                     onExpand={() => setExpandedTodayMoveId(expanded ? "" : move.originalExercise.id)}
@@ -10803,9 +10933,9 @@ export default function Home() {
           )}
 
           {!isRestDay(selectedCoachDay) && !["trial", "class"].includes(selectedDay.session.connected?.kind ?? "") && <details className="today-session-guidance">
-            <summary><span>Session guidance</span><strong>{selectedDay.session.connected?.strengthStage ? "Full body · 3 days" : selectedDay.session.connected?.kind === "home" ? "Home A/B · earned progression" : `${phase.title} · ${phase.rir}`}</strong></summary>
+            <summary><span>Session guidance</span><strong>{selectedDay.session.code === "ROOM" ? "Room strength" : selectedDay.session.connected?.strengthStage ? "Full body · 3 days" : selectedDay.session.connected?.kind === "home" ? "Home A/B · earned progression" : `${phase.title} · ${phase.rir}`}</strong></summary>
             <div><p className="plan-note">{selectedSessionSummary}</p>
-              {selectedDay.session.connected?.strengthStage ? <p className="phase-note">Stay shallow on wall sits. Switch to seated knee extensions without weight if needed. Stop for pain or dizziness. Don't try to finish a set through symptoms.</p> : selectedDay.session.connected?.alternatingStage ? <p className="phase-note"><strong>{alternatingStages[selectedDay.session.connected.alternatingStage].label}:</strong> {alternatingStages[selectedDay.session.connected.alternatingStage].detail} Log set feel and actual reps or hold time to earn the next stage.</p> : selectedDay.session.connected?.kind === "home" ? <p className="phase-note">Follow the set counts shown on each movement. Two completed home lifts earn one training week. From Training Week 5, press and row receive one extra set; other movements keep their planned set counts. Keep familiar exercises and build clean reps before pounds. Record weight, reps and set feel for guidance. Skipped days do not advance your training level.</p> : <>
+              {selectedDay.session.code === "ROOM" ? <p className="phase-note">Stop if you feel dizzy or in pain. Keep the holds shallow and breathe throughout. No extra lifting today.</p> : selectedDay.session.connected?.strengthStage ? <p className="phase-note">Stay shallow on wall sits. Switch to seated knee extensions without weight if needed. Stop for pain or dizziness. Don't try to finish a set through symptoms.</p> : selectedDay.session.connected?.alternatingStage ? <p className="phase-note"><strong>{alternatingStages[selectedDay.session.connected.alternatingStage].label}:</strong> {alternatingStages[selectedDay.session.connected.alternatingStage].detail} Log set feel and actual reps or hold time to earn the next stage.</p> : selectedDay.session.connected?.kind === "home" ? <p className="phase-note">Follow the set counts shown on each movement. Two completed home lifts earn one training week. From Training Week 5, press and row receive one extra set; other movements keep their planned set counts. Keep familiar exercises and build clean reps before pounds. Record weight, reps and set feel for guidance. Skipped days do not advance your training level.</p> : <>
               <p className="phase-note">{phase.note}</p>
               <p className="phase-note"><strong>{phase.title}:</strong> {phase.sets} · {phase.timeCap} target · {phase.rir}.</p></>}
               <p className="location-flow-note"><strong>Home/gym split:</strong> {selectedLocationNote}</p>
@@ -10953,6 +11083,7 @@ export default function Home() {
         </section>
 
         <aside className="side-panel" aria-label="Progress and check-ins">
+          <WeeklyWins days={wins} />
           {block && <BlockProgress summary={block} expanded />}
           <section className="metric-panel progress-card progress-story-card">
             <div className="progress-story-heading">
@@ -10983,7 +11114,7 @@ export default function Home() {
                   }}
                 >
                   <span>{weekIndex + 1}</span>
-                  <i style={{ height: `${Math.max(percent, 8)}%` }} />
+                  {completed > 0 && completed < quota && <i style={{ width: percent + "%", height: 5 }} />}
                 </button>
               ); })}
             </div>

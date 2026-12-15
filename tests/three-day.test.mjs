@@ -42,6 +42,64 @@ function record(day) {
   return { ...log, sessionSnapshot: day.session };
 }
 
+test("room days preserve fuel and effort without inflating full lifts, load or volume", () => {
+  const { store, days, on } = fixture();
+  const day = on(anchor);
+  const blank = app.normalizeDayLog();
+  assert.ok(app.canChooseRoom(day, blank, anchor));
+  for (const log of [{ exercises: { "wall-sit": [{ reps: "8" }] } }, { swaps: { "wall-sit": "seated-quad-extension" } },
+    { readiness: { jointPain: "concerning" } }, { daySkipReason: "time" }, { completed: true }])
+    assert.ok(!app.canChooseRoom(day, app.normalizeDayLog(log), anchor));
+  assert.ok(!app.canChooseRoom(day, blank, date(1)));
+  assert.ok(!app.canChooseRoom(on(date(1)), blank, date(1)));
+  const room = { ...day, session: app.roomSession };
+  const moves = app.scheduledExercisesForDay(room);
+  assert.equal(moves.length, 4);
+  for (const move of moves) {
+    assert.equal(app.locationGuideForExercise(move).type, "upstairs");
+    assert.ok(move.youtubeId && move.cues.length >= 3 && move.logType !== "weight");
+    assert.equal(app.recommendedSets(room, move, 0), 2);
+    assert.equal(app.recommendedSets(room, move, 0, "yellow"), 1);
+  }
+  assert.ok(app.fuelForProjectedDay(room));
+  assert.ok(!app.fuelForProjectedDay(room, { daySkipReason: "time" }));
+  const log = app.completePlanDay(room, { ...blank, sessionSnapshot: app.roomSession, swaps: { "wall-sit": "seated-quad-extension" } });
+  assert.equal(app.activeExerciseFor(moves[0], log).trainingLocation, "upstairs");
+  const before = app.trainingProgressFor(days(anchor), store, anchor);
+  store.days[anchor] = app.normalizeDayLog(JSON.parse(JSON.stringify(log)));
+  const after = app.trainingProgressFor(days(anchor), store, anchor);
+  assert.equal(after.target, before.target);
+  assert.equal(after.credits, 0);
+  assert.equal(on(anchor).session.code, "ROOM");
+  const summary = app.blockSummary(days(anchor), store.days, anchor, anchor);
+  assert.deepEqual([summary.scheduled, summary.weekly, summary.roomWins, summary.qualified], [3, 0, 1, 0]);
+  assert.equal(on(date(2)).session.title, "Full body B");
+  for (let i = 1; i <= 5; i++) store.days[liftDate(i)] = record(on(liftDate(i)));
+  assert.equal(on(liftDate(6)).session.connected.strengthStage, 1);
+});
+
+test("rest doesn't earn a streak or break it, and a missed session preserves the best run", () => {
+  const { days } = fixture();
+  const week = days(date(9)).filter(day => day.iso >= anchor);
+  const completed = new Set(Array.from({ length: 7 }, (_, i) => date(i)));
+  assert.deepEqual(app.trainingStreak(week, completed, date(7)), { current: 3, best: 3 });
+  assert.deepEqual(app.trainingStreak(week, completed, date(8)), { current: 0, best: 3 });
+});
+
+test("partial efforts count once, not old swaps, warmups, rest days or future food", () => {
+  const { store, days } = fixture();
+  store.days[anchor] = app.normalizeDayLog({ sessionSnapshot: app.roomSession,
+    exercises: { "push-up": [{ done: true }, { done: false }], "wall-sit": [{ done: true }] },
+    swaps: { "wall-sit": "seated-quad-extension" } });
+  store.days[date(2)] = app.normalizeDayLog({ exercises: { "warmup-ramp-home-wall-sit": [{ done: true }] } });
+  for (const id of [0, 3]) store.dietDays[date(id)] = { meals: { breakfast: true, lunch: true } };
+  const read = () => app.weeklyWins(days(date(2)), store, date(2));
+  assert.deepEqual(read().slice(-3).map(d => [d.sets, d.meals]), [[1, 2], [0, 0], [0, 0]]);
+  store.days[anchor].exercises["push-up"][0].done = false;
+  store.dietDays[anchor].meals.lunch = false;
+  assert.deepEqual(read().at(-3), { date: anchor, sets: 0, meals: 1 });
+});
+
 test("Friday starts alternate Fri/Sun/Tue including both DST changes without rewriting history", () => {
   const { store, initial, days } = fixture();
   const projected = days(date(370));

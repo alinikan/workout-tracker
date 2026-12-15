@@ -73,6 +73,10 @@ export async function runThreeDayChecks({ server, model, browsers, prepare, fixt
     await expect(page.locator(".fuel-target")).toContainText("1,950 kcal");
     await expect(page.getByLabel("Jump to diet week").locator("option:checked")).toContainText("Week of");
     await check("diet", ".fuel-budget");
+    await page.locator(".meal-shortcut button").click();
+    await expect(page.locator(".mp-meal[data-next-meal]")).toBeFocused();
+    await page.locator(".mp-meal[data-next-meal] .mp-eaten-button").click();
+    await expect(page.locator(".meal-shortcut")).toContainText(/Lunch/i);
     await page.getByRole("button", { name: "Next diet day" }).click();
     await expect(page.locator(".fuel-target")).toContainText("1,800 kcal");
     await expect(page.locator(".mp-session-guidance")).toHaveCount(0);
@@ -90,9 +94,56 @@ export async function runThreeDayChecks({ server, model, browsers, prepare, fixt
     await navigate(page, "Coach");
     await page.locator(".training-rail button").nth(1).click();
     await expect(page.locator(".strength-cue")).toContainText("Recovery");
+    await navigate(page, "Today");
+    const choice = page.locator(".session-choice");
+    await choice.getByText("Room only").click();
+    await expect(page.locator(".move-main-button")).toHaveCount(4);
+    await check("room", ".session-choice");
+    await choice.getByText("Full gym").click();
+    await expect(page.locator("#today-heading")).toHaveText("Full body A");
+    await choice.getByText("Room only").click();
+    for (const id of ["wall-sit", "push-up", "glute-bridge", "dead-bug"]) {
+      await page.locator("#today-move-" + id + " [aria-label^='Technique:']").click();
+      await expect.poll(() => page.locator("#today-move-" + id + " .entry-thumbnail img").evaluate(img => img.naturalWidth)).toBe(512);
+      await expect(page.locator(".detail-media-panel .video-poster")).toBeVisible();
+      await page.locator(".detail-media-panel .gif-toggle-button").click();
+      const gif = page.locator(".detail-media-panel .exercise-gif");
+      await expect(gif).toHaveAttribute("src", "/guides/" + id + ".gif");
+      await expect.poll(() => gif.evaluate(el => el.naturalWidth)).toBe(512);
+      await page.getByRole("button", { name: "Close exercise details" }).click();
+    }
+    await page.locator("#today-move-push-up .move-check-button").click();
+    await expect(choice).toHaveCount(0);
+    await navigate(page, "Gym");
+    await expect(page.locator(".gym-day-context")).toContainText("Room strength");
+    await navigate(page, "Progress");
+    await expect(page.locator(".week-wins")).toContainText("2 working sets");
+    await expect(page.locator(".week-wins")).toContainText("1 meal logged");
+    await check("wins", ".week-wins");
+    await page.locator(".progress-story-heading").scrollIntoViewIfNeeded();
+    await check("history", ".progress-story-heading");
+    if (signedIn) await expect.poll(() => backend.snapshot().days[today]?.sessionSnapshot?.code).toBe("ROOM");
+    await page.reload();
+    await navigate(page, "Today");
+    await expect(page.locator("#today-heading")).toHaveText("Room strength");
+    await expect(page.locator("#today-move-push-up .move-check-button")).toHaveAttribute("aria-label", /Reopen/);
+    await page.locator("#today-move-wall-sit .entry-swap-button").click();
+    await expect(page.locator(".swap-option-grid button")).toHaveCount(2);
+    await page.locator(".swap-option-grid button").last().click();
+    await page.locator("#exercise-detail-tab-technique").click();
+    await page.locator(".detail-media-panel .gif-toggle-button").click();
+    const seated = page.locator(".detail-media-panel .exercise-gif");
+    await expect(seated).toHaveAttribute("src", "/guides/seated-quad-extension.gif");
+    await expect.poll(() => seated.evaluate(img => img.naturalWidth)).toBe(512);
+    await page.getByRole("button", { name: "Close exercise details" }).click();
+    await page.getByRole("button", { name: "Mark Complete", exact: true }).click();
+    await navigate(page, "Coach");
+    await expect(page.locator(".block-progress")).toContainText("0/3 lifts this week");
+    await expect(page.locator(".block-progress")).toContainText("1 room workout");
+    await expect(page.locator(".week-wins")).toContainText("8 working sets");
     assert.deepEqual(errors, []);
     await context.close();
     await browser.close();
-    console.log(`PASS three-day ${width}/${colorScheme}: setup, save, reload, Today, Gym, fuel, cooking, Progress, recovery`);
+    console.log(`PASS three-day ${width}/${colorScheme}: schedule, Today, Gym, meals, cooking, recovery, room guides, wins, reload`);
   }
 }

@@ -1,4 +1,4 @@
-import { Check, Dumbbell, Footprints, Moon, TrendingUp } from "lucide-react";
+import { Check, Dumbbell, Footprints, Moon, TrendingUp, Utensils, Trophy } from "lucide-react";
 import { phases, strengthStage, type repChange } from "./threeDay";
 
 type Summary = {
@@ -6,9 +6,32 @@ type Summary = {
   qualified: number;
   weekly: number;
   scheduled: number;
+  roomWins: number;
   week: number;
   comparisons: Array<{ name: string; result: ReturnType<typeof repChange> }>;
 };
+
+export function WeeklyWins({ days }: { days: { date: string; sets: number; meals: number }[] }) {
+  const sets = days.reduce((sum, d) => sum + d.sets, 0);
+  const meals = days.reduce((sum, d) => sum + d.meals, 0);
+  const active = days.filter(d => d.sets || d.meals).length;
+  const today = days.at(-1)!;
+  const returning = (today.sets || today.meals) && active > 1 && !days.slice(-3, -1).some(d => d.sets || d.meals);
+  const headline = returning ? "Welcome back" : active === 7 ? "A full week of check-ins" :
+    active ? `${active} ${active === 1 ? "day" : "days"} showing up` : "Start with one check-in";
+  return <section className="week-wins" aria-label="Last seven days of training and food">
+    <header><h2><Trophy size={20} aria-hidden="true" />{headline}</h2><small>Last 7 days</small></header>
+    <div className="wins-grid">
+      {days.map((day, i) => <div key={day.date} aria-current={i === 6 ? "date" : undefined}>
+        <small>{i === 6 ? "Today" : new Date(day.date + "T12:00:00").toLocaleDateString("en-CA", { weekday: "short" })}</small>
+        <span data-filled={day.sets > 0}>{day.sets || "–"}</span>
+        <span data-filled={day.meals > 0}>{day.meals || "–"}</span>
+      </div>)}
+    </div>
+    <footer><span><Dumbbell size={17} aria-hidden="true" />{sets} working {sets === 1 ? "set" : "sets"}</span>
+      <span><Utensils size={16} aria-hidden="true" />{meals} {meals === 1 ? "meal" : "meals"} logged</span></footer>
+  </section>;
+}
 
 export function WeekRail({ days, today, open }: {
   days: Array<{ date: string; title: string; lift: boolean; rest: boolean; done: boolean; skipped: boolean }>;
@@ -38,6 +61,7 @@ export function BlockProgress({ summary, expanded = false }: { summary: Summary;
     <header><span><TrendingUp size={18} aria-hidden="true" /> Full body · Week {summary.week}</span>
       <strong>{summary.weekly}/{summary.scheduled} lifts this week</strong></header>
     <h2>{phase.name}</h2>
+    {summary.roomWins > 0 && <p>Plus {summary.roomWins} room {summary.roomWins === 1 ? "workout" : "workouts"} this week. Only full lifts advance the block.</p>}
     <div className="block-track" aria-hidden="true">
       {Array.from({ length: goal / 3 }, (_, i) => (
         <i key={i}><b style={{ width: Math.max(0, Math.min(100, (summary.completed - i * 3) / 3 * 100)) + "%" }} /></i>

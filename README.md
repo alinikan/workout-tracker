@@ -95,6 +95,15 @@ That means the interface favors:
 > **No reset required.** See the [12- to 16-week guide](docs/three-day.md) for the workouts,
 > progression, meal prep, evidence and realistic expectations.
 
+**Busy day?** On a three-day lifting date, open **Today → Room only** before
+logging the first movement. It replaces the full session for that date. Use
+**Technique → Show GIF** for local form guides. In **Diet → Eat today**, the
+next-meal shortcut takes you to the first meal you haven't logged.
+
+**Coach** and **Progress** show seven days of working sets and meal check-ins.
+Partial work still shows up. Rest protects your session streak without adding
+to it, and a room session never unlocks harder gym work.
+
 > [!NOTE]
 > **Rebuilt app interface:** One phone dock / desktop rail, a set-by-set Today workflow,
 > direct exercise swaps, an account shortcut and updated home quad equipment.
